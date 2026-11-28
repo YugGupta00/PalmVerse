@@ -1,0 +1,6 @@
+{
+  "name": "AetherHand 3D AR Sandbox",
+  "description": "Real-time hand-gesture 3D augmented reality summoning and particle sandbox powered by MediaPipe HandLandmarker and Three.js.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

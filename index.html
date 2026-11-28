@@ -1,0 +1,5046 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AetherHand 3D AR Sandbox</title>
+  <meta name="description" content="Real-time hand-gesture 3D augmented reality summoning and particle sandbox powered by MediaPipe HandLandmarker and Three.js." />
+  <meta property="og:title" content="AetherHand 3D AR Sandbox" />
+  <meta property="og:description" content="Real-time hand-gesture 3D augmented reality summoning and particle sandbox powered by MediaPipe HandLandmarker and Three.js." />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Oxanium:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg-void: #060911;
+      --hud-bg: rgba(7, 12, 22, 0.78);
+      --hud-bg-strong: rgba(8, 14, 26, 0.9);
+      --hud-border: rgba(56, 189, 248, 0.24);
+      --hud-border-gold: rgba(245, 158, 11, 0.45);
+      --cyan: #22d3ee;
+      --cyan-soft: rgba(34, 211, 238, 0.14);
+      --gold: #f59e0b;
+      --gold-soft: rgba(245, 158, 11, 0.16);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --danger: #f43f5e;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-void);
+      color: var(--text-primary);
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Full-screen AR Stage */
+    #ar-stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(16, 32, 58, 0.85) 0%, rgba(7, 11, 20, 0.96) 65%, #04060c 100%);
+    }
+
+    /* Subtle architectural grid visible in camera-less sandbox mode or before video starts */
+    #sandbox-grid {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      background-image:
+        linear-gradient(rgba(34, 211, 238, 0.055) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(34, 211, 238, 0.055) 1px, transparent 1px);
+      background-size: 56px 56px;
+      mask-image: radial-gradient(ellipse 75% 70% at 50% 50%, black 25%, transparent 100%);
+      pointer-events: none;
+    }
+
+    /* Live Mirrored Webcam Feed */
+    #webcam {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      z-index: 1;
+      opacity: 0;
+      transition: opacity 0.45s var(--ease-out);
+      background: transparent;
+    }
+
+    #webcam.active {
+      opacity: 1;
+    }
+
+    /* Subtle contrast vignette at screen edges so HUD stays readable on bright rooms */
+    #edge-scrim {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      pointer-events: none;
+      background:
+        linear-gradient(to bottom, rgba(4, 7, 14, 0.55) 0%, rgba(4, 7, 14, 0) 20%, rgba(4, 7, 14, 0) 76%, rgba(4, 7, 14, 0.72) 100%);
+    }
+
+    /* Transparent Three.js WebGL Canvas */
+    #three-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* 2D Hand Skeleton & AR Reticle Overlay Canvas */
+    #overlay-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 4;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* HUD Layer */
+    #hud {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 20px;
+    }
+
+    .hud-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    /* Top-Left Telemetry Readout */
+    .hud-telemetry {
+      pointer-events: auto;
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      border-radius: var(--radius-md);
+      padding: 12px 16px;
+      min-width: 264px;
+      max-width: 340px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 9px;
+      margin-bottom: 9px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    }
+
+    .brand-title {
+      font-family: 'Oxanium', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .fps-readout {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cyan);
+      white-space: nowrap;
+    }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 6px 12px;
+      align-items: baseline;
+      font-size: 12.5px;
+    }
+
+    .telemetry-key {
+      color: var(--text-secondary);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .telemetry-val {
+      color: var(--text-primary);
+      font-weight: 600;
+      text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .telemetry-val.accent-cyan {
+      color: var(--cyan);
+    }
+
+    .telemetry-val.accent-gold {
+      color: var(--gold);
+    }
+
+    /* Hold Charge Progress Strip */
+    .hold-track {
+      margin-top: 10px;
+      height: 3px;
+      width: 100%;
+      background: rgba(148, 163, 184, 0.16);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+
+    .hold-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--cyan), var(--gold));
+      transition: width 60ms linear;
+    }
+
+    /* Top-Right Action Controls */
+    .hud-actions {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .hud-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 40px;
+      padding: 8px 15px;
+      background: var(--hud-bg);
+      color: var(--text-primary);
+      border: 1px solid var(--hud-border);
+      border-radius: var(--radius-md);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), transform 140ms var(--ease-out), color 160ms var(--ease-out);
+    }
+
+    .hud-btn:hover {
+      background: var(--hud-bg-strong);
+      border-color: rgba(34, 211, 238, 0.55);
+    }
+
+    .hud-btn:active {
+      transform: translateY(1px);
+    }
+
+    .hud-btn:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+
+    .hud-btn.active {
+      border-color: var(--cyan);
+      background: rgba(14, 34, 52, 0.88);
+      color: #e0f9ff;
+    }
+
+    .hud-btn.reset-btn:hover {
+      border-color: var(--hud-border-gold);
+      color: #fef3c7;
+    }
+
+    .hud-btn svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+
+    /* Subtle Center Toast Feedback on Summon */
+    #summon-banner {
+      position: absolute;
+      top: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      z-index: 12;
+      pointer-events: none;
+      opacity: 0;
+      background: var(--hud-bg-strong);
+      border: 1px solid var(--hud-border-gold);
+      border-radius: var(--radius-md);
+      padding: 8px 18px;
+      font-family: 'Oxanium', sans-serif;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      color: #fef3c7;
+      white-space: nowrap;
+      transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out);
+    }
+
+    #summon-banner.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Bottom Compact Gesture Cheat-Sheet Dock */
+    .hud-bottom {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .sandbox-hint {
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: rgba(7, 12, 22, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: var(--radius-sm);
+      padding: 4px 12px;
+      pointer-events: auto;
+      display: none;
+    }
+
+    .sandbox-hint.visible {
+      display: inline-block;
+    }
+
+    .dock-shell {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      max-width: min(920px, 96vw);
+    }
+
+    .dock-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      border-radius: 10px;
+    }
+
+    .dock-tab {
+      appearance: none;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 5px 12px;
+      min-height: 30px;
+      color: var(--text-secondary);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+    }
+
+    .dock-tab:hover {
+      color: var(--text-primary);
+    }
+
+    .dock-tab:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+
+    .dock-tab.active {
+      background: rgba(14, 42, 62, 0.88);
+      border-color: rgba(34, 211, 238, 0.45);
+      color: #e0f9ff;
+    }
+
+    .dock-divider {
+      width: 1px;
+      height: 18px;
+      margin: 0 3px;
+      background: rgba(148, 163, 184, 0.22);
+      flex-shrink: 0;
+    }
+
+    .dock-toggle-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 5px 11px;
+      min-height: 30px;
+      color: var(--text-secondary);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+    }
+
+    .dock-toggle-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .dock-toggle-btn:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+
+    .dock-toggle-btn.active {
+      background: rgba(58, 38, 12, 0.78);
+      border-color: var(--hud-border-gold);
+      color: #fef3c7;
+    }
+
+    .dock-toggle-btn svg {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+    }
+
+    /* Manual 3D Transform Sliders Bar */
+    .transform-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 9px 14px;
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+    }
+
+    .transform-bar.collapsed {
+      display: none;
+    }
+
+    .transform-sliders {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .transform-field {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 1 1 124px;
+      min-width: 118px;
+    }
+
+    .transform-label {
+      font-family: 'Oxanium', sans-serif;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      min-width: 44px;
+    }
+
+    .transform-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      flex: 1;
+      min-width: 64px;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(148, 163, 184, 0.24);
+      outline: none;
+      cursor: pointer;
+    }
+
+    .transform-slider:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 4px;
+    }
+
+    .transform-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid #0b1120;
+      box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.55);
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
+    }
+
+    .transform-slider::-webkit-slider-thumb:hover {
+      background: var(--gold);
+      transform: scale(1.14);
+    }
+
+    .transform-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--cyan);
+      border: 2px solid #0b1120;
+      box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.55);
+      cursor: pointer;
+    }
+
+    .transform-slider::-moz-range-thumb:hover {
+      background: var(--gold);
+    }
+
+    .transform-value {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--cyan);
+      min-width: 40px;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .transform-reset-btn {
+      appearance: none;
+      padding: 6px 11px;
+      min-height: 32px;
+      border-radius: 7px;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(15, 23, 42, 0.65);
+      color: var(--text-primary);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: border-color 150ms var(--ease-out), color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+    }
+
+    .transform-reset-btn:hover {
+      border-color: var(--hud-border-gold);
+      color: #fef3c7;
+      background: rgba(30, 41, 59, 0.85);
+    }
+
+    .transform-reset-btn:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+
+    .gesture-dock {
+      pointer-events: auto;
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+      padding: 8px;
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      border-radius: 14px;
+      max-width: min(920px, 96vw);
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(34, 211, 238, 0.4) transparent;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+    }
+
+    .gesture-card {
+      position: relative;
+      appearance: none;
+      background: rgba(15, 23, 42, 0.56);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 8px;
+      padding: 8px 13px;
+      min-width: 128px;
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--text-primary);
+      cursor: pointer;
+      text-align: left;
+      overflow: hidden;
+      flex-shrink: 0;
+      transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out), transform 140ms var(--ease-out);
+    }
+
+    .gesture-card.hidden-tab {
+      display: none;
+    }
+
+    .gesture-card:hover {
+      background: rgba(24, 37, 64, 0.78);
+      border-color: rgba(34, 211, 238, 0.45);
+    }
+
+    .gesture-card:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+
+    .gesture-card.detected {
+      border-color: var(--cyan);
+      background: rgba(14, 42, 62, 0.82);
+    }
+
+    .gesture-card.triggered {
+      border-color: var(--gold);
+      background: rgba(58, 38, 12, 0.82);
+    }
+
+    .gesture-progress {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 3px;
+      width: 0%;
+      background: linear-gradient(90deg, var(--cyan), var(--gold));
+      pointer-events: none;
+    }
+
+    .gesture-emoji {
+      font-size: 20px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+
+    .gesture-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .gesture-name {
+      font-family: 'Oxanium', sans-serif;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .gesture-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    /* Loading & Camera Permission Overlay */
+    #status-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(5, 8, 16, 0.86);
+      transition: opacity 320ms var(--ease-out), visibility 320ms var(--ease-out);
+    }
+
+    #status-modal.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 440px;
+      background: #0b1120;
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      border-radius: 14px;
+      padding: 28px 28px 24px;
+      text-align: center;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    }
+
+    .spinner-ring {
+      width: 44px;
+      height: 44px;
+      margin: 0 auto 18px;
+      border: 3px solid rgba(34, 211, 238, 0.18);
+      border-top-color: var(--cyan);
+      border-right-color: var(--gold);
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .modal-title {
+      font-family: 'Oxanium', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 8px;
+      text-wrap: balance;
+    }
+
+    .modal-desc {
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--text-secondary);
+      margin-bottom: 20px;
+    }
+
+    .modal-step {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: var(--cyan);
+      margin-bottom: 4px;
+    }
+
+    .modal-actions {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+
+    .modal-actions.visible {
+      display: flex;
+    }
+
+    .primary-btn {
+      appearance: none;
+      min-height: 42px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: 1px solid var(--cyan);
+      background: rgba(14, 116, 144, 0.35);
+      color: #ecfeff;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 160ms var(--ease-out);
+    }
+
+    .primary-btn:hover {
+      background: rgba(14, 116, 144, 0.58);
+    }
+
+    .secondary-btn {
+      appearance: none;
+      min-height: 42px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(30, 41, 59, 0.65);
+      color: var(--text-primary);
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .secondary-btn:hover {
+      border-color: var(--gold);
+      background: rgba(30, 41, 59, 0.9);
+    }
+
+    @media (max-width: 720px) {
+      #hud {
+        padding: 12px;
+      }
+      .hud-telemetry {
+        min-width: 210px;
+        padding: 10px 12px;
+      }
+      .gesture-card {
+        min-width: 110px;
+        padding: 7px 10px;
+      }
+      #summon-banner {
+        top: auto;
+        bottom: 92px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .spinner-ring {
+        animation: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main id="ar-stage" aria-label="Real-Time Hand-Gesture 3D AR Summoning Sandbox">
+    <div id="sandbox-grid" aria-hidden="true"></div>
+    <video id="webcam" autoplay playsinline muted></video>
+    <div id="edge-scrim" aria-hidden="true"></div>
+    <canvas id="three-canvas"></canvas>
+    <canvas id="overlay-canvas"></canvas>
+
+    <!-- Summon Feedback Banner -->
+    <div id="summon-banner" role="status" aria-live="polite"></div>
+
+    <!-- Minimal Sci-Fi HUD -->
+    <div id="hud">
+      <div class="hud-top">
+        <!-- Top-Left Telemetry -->
+        <section class="hud-telemetry" aria-label="Tracking Telemetry">
+          <div class="brand-row">
+            <h1 class="brand-title">AetherHand AR</h1>
+            <span id="fps-display" class="fps-readout">60 FPS</span>
+          </div>
+          <div class="telemetry-grid">
+            <span class="telemetry-key">Gesture</span>
+            <span id="gesture-display" class="telemetry-val accent-cyan">Scanning</span>
+            <span class="telemetry-key">Summoned</span>
+            <span id="object-display" class="telemetry-val">None</span>
+            <span class="telemetry-key">Hands</span>
+            <span id="hands-display" class="telemetry-val">0 Detected</span>
+          </div>
+          <div class="hold-track" aria-hidden="true">
+            <div id="hold-bar" class="hold-fill"></div>
+          </div>
+        </section>
+
+        <!-- Top-Right Controls -->
+        <div class="hud-actions">
+          <button id="camera-retry-btn" class="hud-btn" type="button" style="display: none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 7l-7 5 7 5V7z"></path>
+              <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+            </svg>
+            <span>Enable Camera</span>
+          </button>
+
+          <button id="toggle-bloom-btn" class="hud-btn active" type="button" aria-pressed="true" title="Toggle atmospheric UnrealBloomPass glow">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path>
+              <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z"></path>
+            </svg>
+            <span id="toggle-bloom-label">Bloom On</span>
+          </button>
+
+          <button id="toggle-guides-btn" class="hud-btn active" type="button" aria-pressed="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+              <line x1="12" y1="22.08" x2="12" y2="12"></line>
+            </svg>
+            <span id="toggle-guides-label">Hide AR Box</span>
+          </button>
+
+          <button id="reset-scene-btn" class="hud-btn reset-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+            <span>Reset Scene</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Bottom Gesture Cheat-Sheet Dock -->
+      <div class="hud-bottom">
+        <div id="sandbox-hint" class="sandbox-hint">
+          Mouse Sandbox active — move cursor to steer the 3D anchor and click any gesture below to summon.
+        </div>
+        <div class="dock-shell">
+          <div class="dock-tabs" role="tablist" aria-label="Gesture Categories">
+            <button class="dock-tab active" type="button" role="tab" aria-selected="true" data-tab="core">Core (5)</button>
+            <button class="dock-tab" type="button" role="tab" aria-selected="false" data-tab="astral">Astral (5)</button>
+            <button class="dock-tab" type="button" role="tab" aria-selected="false" data-tab="arcana">Arcana (5)</button>
+            <button class="dock-tab" type="button" role="tab" aria-selected="false" data-tab="all">All (15)</button>
+            <span class="dock-divider" aria-hidden="true"></span>
+            <button id="toggle-transform-btn" class="dock-toggle-btn active" type="button" aria-expanded="true" aria-controls="transform-bar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="4" y1="21" x2="4" y2="14"></line>
+                <line x1="4" y1="10" x2="4" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12" y2="3"></line>
+                <line x1="20" y1="21" x2="20" y2="16"></line>
+                <line x1="20" y1="12" x2="20" y2="3"></line>
+                <line x1="1" y1="14" x2="7" y2="14"></line>
+                <line x1="9" y1="8" x2="15" y2="8"></line>
+                <line x1="17" y1="16" x2="23" y2="16"></line>
+              </svg>
+              <span>Transform</span>
+            </button>
+          </div>
+
+          <section id="transform-bar" class="transform-bar" aria-label="Manual 3D Object Transform Controls">
+            <div class="transform-sliders">
+              <label class="transform-field" for="slider-scale">
+                <span class="transform-label">Scale</span>
+                <input id="slider-scale" class="transform-slider" type="range" min="0.30" max="2.50" step="0.05" value="1.00" />
+                <span id="val-scale" class="transform-value">1.00x</span>
+              </label>
+
+              <label class="transform-field" for="slider-rot-x">
+                <span class="transform-label">Pitch X</span>
+                <input id="slider-rot-x" class="transform-slider" type="range" min="-180" max="180" step="1" value="0" />
+                <span id="val-rot-x" class="transform-value">0°</span>
+              </label>
+
+              <label class="transform-field" for="slider-rot-y">
+                <span class="transform-label">Yaw Y</span>
+                <input id="slider-rot-y" class="transform-slider" type="range" min="-180" max="180" step="1" value="0" />
+                <span id="val-rot-y" class="transform-value">0°</span>
+              </label>
+
+              <label class="transform-field" for="slider-rot-z">
+                <span class="transform-label">Roll Z</span>
+                <input id="slider-rot-z" class="transform-slider" type="range" min="-180" max="180" step="1" value="0" />
+                <span id="val-rot-z" class="transform-value">0°</span>
+              </label>
+
+              <label class="transform-field" for="slider-bloom">
+                <span class="transform-label">Bloom</span>
+                <input id="slider-bloom" class="transform-slider" type="range" min="0.00" max="2.00" step="0.05" value="0.95" />
+                <span id="val-bloom" class="transform-value">0.95</span>
+              </label>
+            </div>
+            <button id="reset-transform-btn" class="transform-reset-btn" type="button" title="Reset scale, rotation, and bloom sliders to default">Reset</button>
+          </section>
+
+          <nav id="gesture-dock" class="gesture-dock" aria-label="Hand Gesture Controls">
+            <!-- Core 5 Gestures -->
+            <button class="gesture-card" type="button" data-gesture="POINT" data-group="core" title="Hold Pointing Finger (0.4s) or click to summon Flower Cluster">
+              <span class="gesture-emoji" aria-hidden="true">☝️</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Flower</span>
+                <span class="gesture-sub">Point Finger</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card" type="button" data-gesture="FIST" data-group="core" title="Hold Single Fist (0.4s) or click to toggle Dragon and Tree">
+              <span class="gesture-emoji" aria-hidden="true">✊</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Dragon / Tree</span>
+                <span id="fist-next-label" class="gesture-sub">Next: Dragon</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card" type="button" data-gesture="L_GESTURE" data-group="core" title="Hold L-Gesture (0.4s) or click to summon Butterfly">
+              <span class="gesture-emoji" aria-hidden="true">👆</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">L-Butterfly</span>
+                <span class="gesture-sub">Thumb + Index 90°</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card" type="button" data-gesture="OPEN_PALM" data-group="core" title="Hold Open Palm (0.4s) or click to dissolve active object">
+              <span class="gesture-emoji" aria-hidden="true">🖐️</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Dissolve</span>
+                <span class="gesture-sub">Open Palm</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card" type="button" data-gesture="BOTH_FISTS" data-group="core" title="Hold Both Fists (0.4s) or click to clear scene with shockwave">
+              <span class="gesture-emoji" aria-hidden="true">✊✊</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Clear</span>
+                <span class="gesture-sub">Both Fists</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <!-- Astral 5 Complex Gestures -->
+            <button class="gesture-card hidden-tab" type="button" data-gesture="PEACE" data-group="astral" title="Hold Peace Sign (0.4s) or click to summon Celestial Rotating Rings">
+              <span class="gesture-emoji" aria-hidden="true">✌️</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Gyro Rings</span>
+                <span class="gesture-sub">Peace Sign</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="THUMBS_UP" data-group="astral" title="Hold Thumbs Up (0.4s) or click to summon Floating Light Orbs">
+              <span class="gesture-emoji" aria-hidden="true">👍</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Light Orbs</span>
+                <span class="gesture-sub">Thumbs Up</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="THUMBS_DOWN" data-group="astral" title="Hold Thumbs Down (0.4s) or click to summon Singularity Gravity Well">
+              <span class="gesture-emoji" aria-hidden="true">👎</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Gravity Well</span>
+                <span class="gesture-sub">Thumbs Down</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="OK_SIGN" data-group="astral" title="Hold OK Sign (0.4s) or click to summon Arcane Portal Vortex">
+              <span class="gesture-emoji" aria-hidden="true">👌</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Rune Portal</span>
+                <span class="gesture-sub">OK Sign</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="VULCAN" data-group="astral" title="Hold Vulcan Salute (0.4s) or click to summon Solar System Orrery">
+              <span class="gesture-emoji" aria-hidden="true">🖖</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Solar Orrery</span>
+                <span class="gesture-sub">Vulcan Salute</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <!-- Arcana 5 Complex Gestures -->
+            <button class="gesture-card hidden-tab" type="button" data-gesture="METAL" data-group="arcana" title="Hold Metal Horns (0.4s) or click to summon Arc Lightning Tesla Coil">
+              <span class="gesture-emoji" aria-hidden="true">🤘</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Tesla Coil</span>
+                <span class="gesture-sub">Metal Horns</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="ILY" data-group="arcana" title="Hold ILY Sign (0.4s) or click to summon Crystalline Prism Heart">
+              <span class="gesture-emoji" aria-hidden="true">🤟</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Prism Heart</span>
+                <span class="gesture-sub">ILY Sign</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="SHAKA" data-group="arcana" title="Hold Shaka Sign (0.4s) or click to summon Bioluminescent Wave Spiral">
+              <span class="gesture-emoji" aria-hidden="true">🤙</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Wave Spiral</span>
+                <span class="gesture-sub">Shaka Sign</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="THREE_FINGERS" data-group="arcana" title="Hold Three Fingers (0.4s) or click to summon Tri-Blade Crystal Spire">
+              <span class="gesture-emoji" aria-hidden="true">3️⃣</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">Crystal Spire</span>
+                <span class="gesture-sub">Three Fingers</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+
+            <button class="gesture-card hidden-tab" type="button" data-gesture="FOUR_FINGERS" data-group="arcana" title="Hold Four Fingers (0.4s) or click to summon DNA Double Helix">
+              <span class="gesture-emoji" aria-hidden="true">4️⃣</span>
+              <span class="gesture-meta">
+                <span class="gesture-name">DNA Helix</span>
+                <span class="gesture-sub">Four Fingers</span>
+              </span>
+              <span class="gesture-progress"></span>
+            </button>
+          </nav>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loading & Camera Permission Modal -->
+    <div id="status-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-card">
+        <div id="modal-spinner" class="spinner-ring" aria-hidden="true"></div>
+        <h2 id="modal-title" class="modal-title">Initializing Hand-Tracking AR</h2>
+        <p id="modal-step" class="modal-step">Loading MediaPipe Vision Runtime...</p>
+        <p id="modal-desc" class="modal-desc">
+          Allow webcam access when prompted to summon real-time 3D constructs directly in your hand.
+        </p>
+        <div id="modal-actions" class="modal-actions">
+          <button id="modal-retry-btn" class="primary-btn" type="button">Allow Camera</button>
+          <button id="modal-sandbox-btn" class="secondary-btn" type="button">Use Mouse Sandbox</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/+esm';
+    import { EffectComposer } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/EffectComposer.js/+esm';
+    import { RenderPass } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/RenderPass.js/+esm';
+    import { UnrealBloomPass } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/UnrealBloomPass.js/+esm';
+    import { OutputPass } from 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/postprocessing/OutputPass.js/+esm';
+    import { FilesetResolver, HandLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs';
+
+    /* =========================================================================
+       1. SOFTWARE WEBGL DETECTION & RENDERER SETUP
+       ========================================================================= */
+    const isSoftwareGl = (() => {
+      try {
+        const probeCanvas = document.createElement('canvas');
+        const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param) || '');
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
+    const videoEl = document.getElementById('webcam');
+    const threeCanvas = document.getElementById('three-canvas');
+    const overlayCanvas = document.getElementById('overlay-canvas');
+    const overlayCtx = overlayCanvas.getContext('2d');
+
+    const fpsDisplay = document.getElementById('fps-display');
+    const gestureDisplay = document.getElementById('gesture-display');
+    const objectDisplay = document.getElementById('object-display');
+    const handsDisplay = document.getElementById('hands-display');
+    const holdBar = document.getElementById('hold-bar');
+    const fistNextLabel = document.getElementById('fist-next-label');
+    const summonBanner = document.getElementById('summon-banner');
+    const toggleBloomBtn = document.getElementById('toggle-bloom-btn');
+    const toggleBloomLabel = document.getElementById('toggle-bloom-label');
+    const toggleGuidesBtn = document.getElementById('toggle-guides-btn');
+    const toggleGuidesLabel = document.getElementById('toggle-guides-label');
+    const resetSceneBtn = document.getElementById('reset-scene-btn');
+    const cameraRetryBtn = document.getElementById('camera-retry-btn');
+    const sandboxHint = document.getElementById('sandbox-hint');
+
+    const statusModal = document.getElementById('status-modal');
+    const modalSpinner = document.getElementById('modal-spinner');
+    const modalTitle = document.getElementById('modal-title');
+    const modalStep = document.getElementById('modal-step');
+    const modalDesc = document.getElementById('modal-desc');
+    const modalActions = document.getElementById('modal-actions');
+    const modalRetryBtn = document.getElementById('modal-retry-btn');
+    const modalSandboxBtn = document.getElementById('modal-sandbox-btn');
+
+    const gestureDock = document.getElementById('gesture-dock');
+    const dockTabButtons = Array.from(document.querySelectorAll('.dock-tab'));
+    let activeDockTab = 'core';
+
+    const toggleTransformBtn = document.getElementById('toggle-transform-btn');
+    const transformBar = document.getElementById('transform-bar');
+    const sliderScale = document.getElementById('slider-scale');
+    const sliderRotX = document.getElementById('slider-rot-x');
+    const sliderRotY = document.getElementById('slider-rot-y');
+    const sliderRotZ = document.getElementById('slider-rot-z');
+    const sliderBloom = document.getElementById('slider-bloom');
+    const valScale = document.getElementById('val-scale');
+    const valRotX = document.getElementById('val-rot-x');
+    const valRotY = document.getElementById('val-rot-y');
+    const valRotZ = document.getElementById('val-rot-z');
+    const valBloom = document.getElementById('val-bloom');
+    const resetTransformBtn = document.getElementById('reset-transform-btn');
+
+    const gestureCards = new Map();
+    document.querySelectorAll('.gesture-card').forEach((card) => {
+      gestureCards.set(card.dataset.gesture, {
+        el: card,
+        group: card.dataset.group,
+        progress: card.querySelector('.gesture-progress'),
+      });
+    });
+
+    function setActiveDockTab(tabName) {
+      if (activeDockTab === tabName) return;
+      activeDockTab = tabName;
+      dockTabButtons.forEach((btn) => {
+        const isSel = btn.dataset.tab === tabName;
+        btn.classList.toggle('active', isSel);
+        btn.setAttribute('aria-selected', String(isSel));
+      });
+      gestureCards.forEach(({ el, group }) => {
+        const visible = tabName === 'all' || group === tabName;
+        el.classList.toggle('hidden-tab', !visible);
+      });
+    }
+
+    dockTabButtons.forEach((btn) => {
+      btn.addEventListener('click', () => setActiveDockTab(btn.dataset.tab));
+    });
+
+    /* =========================================================================
+       2. THREE.JS SCENE, STUDIO ENVIRONMENT & 3-POINT LIGHTING RIG
+       ========================================================================= */
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      100
+    );
+    camera.position.set(0, 0, 7.5);
+    camera.lookAt(0, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas: threeCanvas,
+      antialias: !isSoftwareGl,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x000000, 0);
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // HDR Post-Processing Pipeline: EffectComposer + UnrealBloomPass + Transparent AR OutputPass
+    const DEFAULT_BLOOM_STRENGTH = 0.95;
+    const initialDpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+    const composerRenderTarget = new THREE.WebGLRenderTarget(
+      Math.max(1, Math.floor(window.innerWidth * initialDpr)),
+      Math.max(1, Math.floor(window.innerHeight * initialDpr)),
+      {
+        type: THREE.HalfFloatType,
+        samples: !isSoftwareGl && renderer.capabilities.isWebGL2 ? 4 : 0,
+      }
+    );
+    const composer = new EffectComposer(renderer, composerRenderTarget);
+    composer.setPixelRatio(initialDpr);
+    composer.setSize(window.innerWidth, window.innerHeight);
+
+    const renderPass = new RenderPass(scene, camera);
+    renderPass.clearColor = new THREE.Color(0x000000);
+    renderPass.clearAlpha = 0;
+    composer.addPass(renderPass);
+
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      DEFAULT_BLOOM_STRENGTH, // radiant atmospheric strength
+      0.62,                   // wide soft halo radius
+      0.42                    // threshold isolates glowing emissives, lightning & particles
+    );
+    // Keep alpha channel intact when adding linear HDR bloom to readBuffer
+    // so empty space remains 100% transparent over the live AR webcam feed.
+    bloomPass.blendMaterial.blending = THREE.CustomBlending;
+    bloomPass.blendMaterial.blendEquation = THREE.AddEquation;
+    bloomPass.blendMaterial.blendSrc = THREE.OneFactor;
+    bloomPass.blendMaterial.blendDst = THREE.OneFactor;
+    bloomPass.blendMaterial.blendEquationAlpha = THREE.AddEquation;
+    bloomPass.blendMaterial.blendSrcAlpha = THREE.ZeroFactor;
+    bloomPass.blendMaterial.blendDstAlpha = THREE.OneFactor;
+    composer.addPass(bloomPass);
+
+    const outputPass = new OutputPass();
+    // Derive valid premultiplied alpha from post-tonemapped bloom luminance so
+    // atmospheric glow halos radiate cleanly over bright or dark webcam video.
+    outputPass.material.fragmentShader = outputPass.material.fragmentShader.replace(
+      /#endif\s*\}\s*$/,
+      `#endif
+        float bloomHaloAlpha = clamp( max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) ), 0.0, 1.0 );
+        gl_FragColor.a = clamp( max( gl_FragColor.a, bloomHaloAlpha ), 0.0, 1.0 );
+      }`
+    );
+    composer.addPass(outputPass);
+
+    threeCanvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
+
+    // Zero-dependency procedural Studio Environment Map (PMREM) for crisp PBR reflections
+    function buildStudioEnvironment(targetRenderer) {
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x0b1222);
+
+      const boxGeo = new THREE.PlaneGeometry(12, 12);
+      const topLight = new THREE.Mesh(
+        boxGeo,
+        new THREE.MeshBasicMaterial({ color: 0xfff6e8, side: THREE.DoubleSide })
+      );
+      topLight.position.set(0, 8, 0);
+      topLight.rotation.x = Math.PI / 2;
+      envScene.add(topLight);
+
+      const leftStrip = new THREE.Mesh(
+        new THREE.PlaneGeometry(10, 6),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+      );
+      leftStrip.position.set(-9, 2, 2);
+      leftStrip.rotation.y = Math.PI / 2;
+      envScene.add(leftStrip);
+
+      const rightStrip = new THREE.Mesh(
+        new THREE.PlaneGeometry(10, 6),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide })
+      );
+      rightStrip.position.set(9, 1, 2);
+      rightStrip.rotation.y = -Math.PI / 2;
+      envScene.add(rightStrip);
+
+      const backStrip = new THREE.Mesh(
+        new THREE.PlaneGeometry(14, 5),
+        new THREE.MeshBasicMaterial({ color: 0xc084fc, side: THREE.DoubleSide })
+      );
+      backStrip.position.set(0, 3, -9);
+      envScene.add(backStrip);
+
+      const floorBounce = new THREE.Mesh(
+        boxGeo,
+        new THREE.MeshBasicMaterial({ color: 0x172554, side: THREE.DoubleSide })
+      );
+      floorBounce.position.set(0, -8, 0);
+      floorBounce.rotation.x = -Math.PI / 2;
+      envScene.add(floorBounce);
+
+      const pmrem = new THREE.PMREMGenerator(targetRenderer);
+      const envRT = pmrem.fromScene(envScene, 0.04);
+      pmrem.dispose();
+      envScene.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.geometry.dispose();
+          obj.material.dispose();
+        }
+      });
+      return envRT.texture;
+    }
+
+    scene.environment = buildStudioEnvironment(renderer);
+
+    // 3-Point Warm/Cool Studio Rig
+    const hemiLight = new THREE.HemisphereLight(0xa5e3ff, 0x1e293b, 0.9);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 2.35);
+    keyLight.position.set(4.5, 6.5, 5.5);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 22;
+    keyLight.shadow.camera.left = -4.5;
+    keyLight.shadow.camera.right = 4.5;
+    keyLight.shadow.camera.top = 4.5;
+    keyLight.shadow.camera.bottom = -4.5;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x22d3ee, 1.35);
+    rimLight.position.set(-5, 3.2, -5.5);
+    scene.add(rimLight);
+
+    const accentPointLight = new THREE.PointLight(0x22d3ee, 2.4, 9, 1.8);
+    accentPointLight.position.set(0, 0.5, 1.4);
+    scene.add(accentPointLight);
+
+    // Transparent shadow-catching disc below active summoned object
+    const shadowCatcher = new THREE.Mesh(
+      new THREE.CircleGeometry(1.7, 32),
+      new THREE.ShadowMaterial({ opacity: 0.24, depthWrite: false })
+    );
+    shadowCatcher.rotation.x = -Math.PI / 2;
+    shadowCatcher.receiveShadow = true;
+    shadowCatcher.visible = false;
+    scene.add(shadowCatcher);
+
+    /* =========================================================================
+       3. PROCEDURAL TEXTURES (ZERO EXTERNAL ASSET 404s)
+       ========================================================================= */
+    const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+
+    function createParticleTexture() {
+      const size = 64;
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      g.addColorStop(0.28, 'rgba(255, 255, 255, 0.85)');
+      g.addColorStop(0.6, 'rgba(180, 235, 255, 0.28)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function createButterflyWingTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+
+      // Deep velvet base
+      ctx.fillStyle = '#090d1f';
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Iridescent Morpho cyan-cobalt-violet radial wash
+      const grad = ctx.createRadialGradient(130, 256, 20, 240, 256, 360);
+      grad.addColorStop(0, '#67e8f9');
+      grad.addColorStop(0.32, '#0ea5e9');
+      grad.addColorStop(0.64, '#4f46e5');
+      grad.addColorStop(0.84, '#1e1b4b');
+      grad.addColorStop(1, '#070a14');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+
+      // Fine radiating dark wing veins
+      ctx.strokeStyle = 'rgba(6, 10, 24, 0.72)';
+      ctx.lineWidth = 4;
+      for (let i = 0; i < 11; i++) {
+        const angle = -1.05 + (i / 10) * 2.1;
+        ctx.beginPath();
+        ctx.moveTo(20, 256);
+        ctx.quadraticCurveTo(
+          210,
+          256 + Math.sin(angle) * 140,
+          490,
+          256 + Math.sin(angle) * 320
+        );
+        ctx.stroke();
+      }
+
+      // Luminous gold ocelli & margin pearl spots
+      const spots = [
+        [330, 165, 28],
+        [355, 255, 22],
+        [315, 345, 24],
+      ];
+      for (const [sx, sy, sr] of spots) {
+        const sg = ctx.createRadialGradient(sx, sy, 2, sx, sy, sr);
+        sg.addColorStop(0, '#fef08a');
+        sg.addColorStop(0.45, '#f59e0b');
+        sg.addColorStop(0.75, '#0f172a');
+        sg.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.9)';
+      for (let i = 0; i < 14; i++) {
+        const y = 60 + i * 29;
+        ctx.beginPath();
+        ctx.arc(462 - Math.abs(i - 6.5) * 4, y, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAnisotropy;
+      return tex;
+    }
+
+    function createBarkTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#3b2619';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 120; i++) {
+        const x = Math.random() * 256;
+        const w = 2 + Math.random() * 6;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(24, 14, 8, 0.45)' : 'rgba(110, 78, 52, 0.28)';
+        ctx.fillRect(x, 0, w, 256);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = maxAnisotropy;
+      return tex;
+    }
+
+    const particleTexture = createParticleTexture();
+    const butterflyWingTexture = createButterflyWingTexture();
+    const barkTexture = createBarkTexture();
+
+    /* =========================================================================
+       4. 3D GLOWING AR BOUNDING BOX (CYAN WIREFRAME + GOLD CORNER BRACKETS)
+       ========================================================================= */
+    function createARBoundingBox() {
+      const group = new THREE.Group();
+
+      // Thin cyan wireframe cube (unit size 1x1x1, scaled dynamically to hand)
+      const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+      const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+      boxGeo.dispose();
+
+      const wireMat = new THREE.LineBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.48,
+      });
+      const wireframe = new THREE.LineSegments(edgesGeo, wireMat);
+      group.add(wireframe);
+
+      // 8 sculpted 3D Gold Corner Brackets
+      const bracketMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.65,
+        metalness: 0.85,
+        roughness: 0.22,
+        transparent: true,
+        opacity: 0.92,
+      });
+
+      const armLen = 0.16;
+      const armThick = 0.018;
+      const geoX = new THREE.BoxGeometry(armLen, armThick, armThick);
+      const geoY = new THREE.BoxGeometry(armThick, armLen, armThick);
+      const geoZ = new THREE.BoxGeometry(armThick, armThick, armLen);
+
+      const signs = [-1, 1];
+      for (const sx of signs) {
+        for (const sy of signs) {
+          for (const sz of signs) {
+            const corner = new THREE.Group();
+            corner.position.set(sx * 0.5, sy * 0.5, sz * 0.5);
+
+            const mx = new THREE.Mesh(geoX, bracketMat);
+            mx.position.x = -sx * (armLen * 0.5);
+            const my = new THREE.Mesh(geoY, bracketMat);
+            my.position.y = -sy * (armLen * 0.5);
+            const mz = new THREE.Mesh(geoZ, bracketMat);
+            mz.position.z = -sz * (armLen * 0.5);
+
+            corner.add(mx, my, mz);
+            group.add(corner);
+          }
+        }
+      }
+
+      // Subtle bottom anchor ring inside box
+      const ringGeo = new THREE.RingGeometry(0.28, 0.31, 48);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const floorRing = new THREE.Mesh(ringGeo, ringMat);
+      floorRing.rotation.x = -Math.PI / 2;
+      floorRing.position.y = -0.49;
+      group.add(floorRing);
+
+      group.userData = { wireMat, bracketMat, ringMat, floorRing };
+      group.visible = false;
+      return group;
+    }
+
+    const arBox = createARBoundingBox();
+    scene.add(arBox);
+
+    /* =========================================================================
+       5. PROCEDURAL 3D SUMMONABLE MODELS (COMPOSITE MULTI-PART THREE.GROUPS)
+       ========================================================================= */
+
+    // Utility: Cleanly dispose a Three.js object hierarchy
+    function disposeObjectHierarchy(root) {
+      if (!root) return;
+      const disposedGeos = new Set();
+      const disposedMats = new Set();
+      root.traverse((child) => {
+        if (child.geometry && !disposedGeos.has(child.geometry)) {
+          disposedGeos.add(child.geometry);
+          child.geometry.dispose();
+        }
+        if (child.material) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of mats) {
+            if (!disposedMats.has(m)) {
+              disposedMats.add(m);
+              m.dispose();
+            }
+          }
+        }
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 1: BLOOMING 3D FLOWER CLUSTER (☝️ Pointing Finger)
+    // -------------------------------------------------------------------------
+    function createPetalGeometry(length = 0.52, width = 0.24, cupDepth = 0.1) {
+      const segU = 8;
+      const segV = 12;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      for (let iv = 0; iv <= segV; iv++) {
+        const v = iv / segV; // 0 = base, 1 = tip
+        const halfW = width * Math.sin(Math.pow(v, 0.72) * Math.PI) * (1 - 0.14 * v);
+        const y = v * length;
+        const archZ = Math.sin(v * Math.PI) * cupDepth - v * v * 0.09;
+
+        for (let iu = 0; iu <= segU; iu++) {
+          const u = iu / segU; // 0..1 across width
+          const xNorm = (u - 0.5) * 2;
+          const x = xNorm * halfW;
+          const cup = (1 - xNorm * xNorm) * cupDepth * 0.65 * Math.sin(v * Math.PI);
+          const z = archZ + cup;
+          positions.push(x, y, z);
+          uvs.push(u, v);
+        }
+      }
+
+      for (let iv = 0; iv < segV; iv++) {
+        for (let iu = 0; iu < segU; iu++) {
+          const a = iv * (segU + 1) + iu;
+          const b = a + 1;
+          const c = a + (segU + 1);
+          const d = c + 1;
+          indices.push(a, b, d, a, d, c);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    function createFlowerCluster() {
+      const root = new THREE.Group();
+      const petalsAnim = [];
+      const swayGroups = [];
+
+      const stemMat = new THREE.MeshStandardMaterial({
+        color: 0x2d6a4f,
+        roughness: 0.72,
+        metalness: 0.05,
+      });
+
+      const leafMat = new THREE.MeshStandardMaterial({
+        color: 0x40916c,
+        roughness: 0.44,
+        metalness: 0.06,
+        side: THREE.DoubleSide,
+      });
+
+      const outerPetalMat = new THREE.MeshPhysicalMaterial({
+        color: 0xf43f5e,
+        emissive: 0x881337,
+        emissiveIntensity: 0.18,
+        roughness: 0.36,
+        metalness: 0.04,
+        clearcoat: 0.25,
+        sheen: 0.85,
+        sheenColor: new THREE.Color(0xffccd5),
+        side: THREE.DoubleSide,
+      });
+
+      const midPetalMat = new THREE.MeshPhysicalMaterial({
+        color: 0xfb7185,
+        emissive: 0x9f1239,
+        emissiveIntensity: 0.22,
+        roughness: 0.32,
+        metalness: 0.04,
+        clearcoat: 0.3,
+        sheen: 0.9,
+        sheenColor: new THREE.Color(0xffe4e6),
+        side: THREE.DoubleSide,
+      });
+
+      const innerPetalMat = new THREE.MeshPhysicalMaterial({
+        color: 0xfda4af,
+        emissive: 0xf472b6,
+        emissiveIntensity: 0.32,
+        roughness: 0.28,
+        metalness: 0.05,
+        sheen: 1.0,
+        sheenColor: new THREE.Color(0xffffff),
+        side: THREE.DoubleSide,
+      });
+
+      const goldCoreMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.5,
+        roughness: 0.22,
+        metalness: 0.65,
+      });
+
+      const outerPetalGeo = createPetalGeometry(0.56, 0.25, 0.11);
+      const midPetalGeo = createPetalGeometry(0.45, 0.21, 0.1);
+      const innerPetalGeo = createPetalGeometry(0.32, 0.15, 0.09);
+      const leafGeo = createPetalGeometry(0.46, 0.16, 0.06);
+      const stamenTipGeo = new THREE.SphereGeometry(0.024, 10, 10);
+      const filamentGeo = new THREE.CylinderGeometry(0.006, 0.009, 0.16, 6);
+
+      function buildSingleBlossom(scale, curvePts, tiltEuler) {
+        const branchGroup = new THREE.Group();
+        const curve = new THREE.CatmullRomCurve3(curvePts);
+        const stemGeo = new THREE.TubeGeometry(curve, 24, 0.032 * scale, 10, false);
+        const stemMesh = new THREE.Mesh(stemGeo, stemMat);
+        stemMesh.castShadow = true;
+        branchGroup.add(stemMesh);
+
+        // Two sculpted leaves along the stem
+        for (let l = 0; l < 2; l++) {
+          const t = 0.36 + l * 0.24;
+          const pt = curve.getPoint(t);
+          const leaf = new THREE.Mesh(leafGeo, leafMat);
+          leaf.position.copy(pt);
+          leaf.scale.setScalar(scale * (0.95 - l * 0.12));
+          leaf.rotation.set(0.75, l * Math.PI + 0.6, 0.4);
+          leaf.castShadow = true;
+          branchGroup.add(leaf);
+        }
+
+        const head = new THREE.Group();
+        const tip = curve.getPoint(1);
+        head.position.copy(tip);
+        head.rotation.copy(tiltEuler);
+        head.scale.setScalar(scale);
+
+        // Calyx cup
+        const calyx = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.11, 0.04, 0.14, 12),
+          stemMat
+        );
+        calyx.position.y = -0.05;
+        head.add(calyx);
+
+        // Glowing central stamen dome + radiating filaments
+        const core = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 14), goldCoreMat);
+        core.scale.set(1, 0.72, 1);
+        core.position.y = 0.04;
+        head.add(core);
+
+        const stamenCount = 12;
+        for (let s = 0; s < stamenCount; s++) {
+          const a = (s / stamenCount) * Math.PI * 2;
+          const stGroup = new THREE.Group();
+          stGroup.rotation.y = a;
+          const fil = new THREE.Mesh(filamentGeo, goldCoreMat);
+          fil.position.set(0.06, 0.09, 0);
+          fil.rotation.z = -0.35;
+          const anther = new THREE.Mesh(stamenTipGeo, goldCoreMat);
+          anther.position.set(0.09, 0.17, 0);
+          stGroup.add(fil, anther);
+          head.add(stGroup);
+        }
+
+        // 3 Concentric Petal Tiers
+        const tiers = [
+          { count: 8, geo: outerPetalGeo, mat: outerPetalMat, targetOpen: 1.18, yOff: 0.01, phase: 0 },
+          { count: 7, geo: midPetalGeo, mat: midPetalMat, targetOpen: 0.84, yOff: 0.03, phase: 0.45 },
+          { count: 5, geo: innerPetalGeo, mat: innerPetalMat, targetOpen: 0.48, yOff: 0.05, phase: 0.9 },
+        ];
+
+        tiers.forEach((tier, tIdx) => {
+          for (let i = 0; i < tier.count; i++) {
+            const pivot = new THREE.Group();
+            pivot.rotation.y = (i / tier.count) * Math.PI * 2 + tier.phase;
+            pivot.position.y = tier.yOff;
+
+            const petal = new THREE.Mesh(tier.geo, tier.mat);
+            petal.rotation.x = 0.2; // starts closed like a bud
+            petal.castShadow = true;
+            pivot.add(petal);
+            head.add(pivot);
+
+            petalsAnim.push({
+              mesh: petal,
+              targetOpen: tier.targetOpen,
+              delay: tIdx * 0.14 + (i % 3) * 0.03,
+              phase: i * 0.7 + tIdx,
+            });
+          }
+        });
+
+        branchGroup.add(head);
+        swayGroups.push({ group: branchGroup, offset: scale * 2.1 });
+        return branchGroup;
+      }
+
+      // Main Hero Blossom + 2 Companion Blossoms
+      root.add(
+        buildSingleBlossom(
+          1.05,
+          [
+            new THREE.Vector3(0, -0.82, 0),
+            new THREE.Vector3(0.04, -0.38, 0.05),
+            new THREE.Vector3(-0.02, 0.08, 0.02),
+            new THREE.Vector3(0, 0.42, 0),
+          ],
+          new THREE.Euler(0.32, 0, 0)
+        )
+      );
+
+      root.add(
+        buildSingleBlossom(
+          0.72,
+          [
+            new THREE.Vector3(0, -0.82, 0),
+            new THREE.Vector3(-0.22, -0.45, 0.08),
+            new THREE.Vector3(-0.46, -0.05, 0.14),
+            new THREE.Vector3(-0.56, 0.18, 0.12),
+          ],
+          new THREE.Euler(0.45, 0.3, 0.42)
+        )
+      );
+
+      root.add(
+        buildSingleBlossom(
+          0.66,
+          [
+            new THREE.Vector3(0, -0.82, 0),
+            new THREE.Vector3(0.24, -0.48, -0.06),
+            new THREE.Vector3(0.48, -0.1, -0.08),
+            new THREE.Vector3(0.55, 0.12, -0.04),
+          ],
+          new THREE.Euler(0.35, -0.35, -0.44)
+        )
+      );
+
+      return {
+        group: root,
+        type: 'FLOWER',
+        label: 'Blooming Flower Cluster',
+        accentHex: 0xfb7185,
+        palette: [0xf43f5e, 0xfda4af, 0xfbbf24, 0x34d399],
+        update(elapsed, age) {
+          // Sequential bloom unfurl
+          for (let i = 0; i < petalsAnim.length; i++) {
+            const p = petalsAnim[i];
+            const progress = THREE.MathUtils.clamp((age - p.delay) / 0.85, 0, 1);
+            const eased = 1 - Math.pow(1 - progress, 3);
+            const breathe = Math.sin(elapsed * 2.1 + p.phase) * 0.045 * eased;
+            p.mesh.rotation.x = 0.16 + p.targetOpen * eased + breathe;
+          }
+          // Gentle botanical sway
+          for (let i = 0; i < swayGroups.length; i++) {
+            const s = swayGroups[i];
+            s.group.rotation.z = Math.sin(elapsed * 1.45 + s.offset) * 0.05;
+            s.group.rotation.x = Math.cos(elapsed * 1.15 + s.offset) * 0.035;
+          }
+          root.rotation.y = Math.sin(elapsed * 0.55) * 0.32;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 2: 3D ANIMATED SERPENTINE DRAGON (✊ Single Fist — 1st Toggle)
+    // -------------------------------------------------------------------------
+    function createDragon() {
+      const root = new THREE.Group();
+
+      const scaleMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0f766e,
+        emissive: 0x064e3b,
+        emissiveIntensity: 0.25,
+        metalness: 0.62,
+        roughness: 0.26,
+        clearcoat: 0.75,
+        clearcoatRoughness: 0.18,
+      });
+
+      const bellyMat = new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        metalness: 0.55,
+        roughness: 0.36,
+      });
+
+      const goldHornMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xb45309,
+        emissiveIntensity: 0.3,
+        metalness: 0.9,
+        roughness: 0.18,
+      });
+
+      const eyeMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xff6b00,
+        emissiveIntensity: 2.6,
+        roughness: 0.1,
+      });
+
+      const wingMembraneMat = new THREE.MeshPhysicalMaterial({
+        color: 0xe11d48,
+        emissive: 0x881337,
+        emissiveIntensity: 0.42,
+        roughness: 0.34,
+        metalness: 0.18,
+        clearcoat: 0.55,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+      });
+
+      // --- Sculpted Dragon Head ---
+      const headGroup = new THREE.Group();
+      const cranium = new THREE.Mesh(new THREE.DodecahedronGeometry(0.21, 1), scaleMat);
+      cranium.scale.set(0.95, 0.88, 1.2);
+      cranium.castShadow = true;
+      headGroup.add(cranium);
+
+      const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.15, 0.34, 6), scaleMat);
+      snout.rotation.x = Math.PI / 2;
+      snout.position.set(0, 0.01, 0.24);
+      snout.castShadow = true;
+      headGroup.add(snout);
+
+      const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.26), bellyMat);
+      lowerJaw.position.set(0, -0.075, 0.18);
+      headGroup.add(lowerJaw);
+
+      // Glowing Eyes & Twin Swept Horns + Whiskers
+      const eyeGeo = new THREE.SphereGeometry(0.036, 12, 12);
+      const hornGeo = new THREE.ConeGeometry(0.036, 0.34, 8);
+      for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(side * 0.115, 0.05, 0.13);
+        headGroup.add(eye);
+
+        const horn = new THREE.Mesh(hornGeo, goldHornMat);
+        horn.position.set(side * 0.11, 0.17, -0.1);
+        horn.rotation.set(-0.92, 0, -side * 0.28);
+        headGroup.add(horn);
+
+        // Flowing Whisker
+        const wCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.09, -0.02, 0.32),
+          new THREE.Vector3(side * 0.24, -0.07, 0.22),
+          new THREE.Vector3(side * 0.36, 0.03, 0.04),
+        ]);
+        const whisker = new THREE.Mesh(new THREE.TubeGeometry(wCurve, 12, 0.01, 6, false), goldHornMat);
+        headGroup.add(whisker);
+      }
+
+      root.add(headGroup);
+
+      // --- 14 Articulated Serpentine Body & Tail Segments ---
+      const segments = [];
+      const segCount = 14;
+      const segGeo = new THREE.OctahedronGeometry(0.18, 1);
+      const spineGeo = new THREE.ConeGeometry(0.035, 0.16, 5);
+      const bellyPlateGeo = new THREE.BoxGeometry(0.18, 0.06, 0.16);
+
+      for (let i = 0; i < segCount; i++) {
+        const t = i / (segCount - 1);
+        const segGroup = new THREE.Group();
+        const radiusScale = Math.sin(Math.pow(1 - t, 0.72) * Math.PI * 0.85 + 0.18) * 1.05;
+
+        const bodyMesh = new THREE.Mesh(segGeo, scaleMat);
+        bodyMesh.scale.set(radiusScale * 0.9, radiusScale * 0.85, radiusScale * 1.15);
+        bodyMesh.castShadow = true;
+        segGroup.add(bodyMesh);
+
+        const belly = new THREE.Mesh(bellyPlateGeo, bellyMat);
+        belly.position.y = -0.11 * radiusScale;
+        belly.scale.setScalar(radiusScale);
+        segGroup.add(belly);
+
+        // Dorsal golden ridge spine
+        const ridge = new THREE.Mesh(spineGeo, goldHornMat);
+        ridge.position.y = 0.17 * radiusScale;
+        ridge.rotation.x = -0.35;
+        ridge.scale.setScalar(0.75 + (1 - t) * 0.45);
+        segGroup.add(ridge);
+
+        // Flared Tail Spade on final segment
+        if (i === segCount - 1) {
+          const spadeShape = new THREE.Shape();
+          spadeShape.moveTo(0, 0);
+          spadeShape.quadraticCurveTo(0.16, -0.1, 0, -0.36);
+          spadeShape.quadraticCurveTo(-0.16, -0.1, 0, 0);
+          const spadeGeo = new THREE.ExtrudeGeometry(spadeShape, {
+            depth: 0.02,
+            bevelEnabled: true,
+            bevelThickness: 0.01,
+            bevelSize: 0.01,
+            bevelSegments: 2,
+          });
+          const spade = new THREE.Mesh(spadeGeo, goldHornMat);
+          spade.rotation.x = Math.PI / 2;
+          spade.position.z = -0.06;
+          segGroup.add(spade);
+        }
+
+        root.add(segGroup);
+        segments.push(segGroup);
+      }
+
+      // --- Sculpted Flapping Wings (Left & Right) ---
+      const wingShape = new THREE.Shape();
+      wingShape.moveTo(0, 0);
+      wingShape.quadraticCurveTo(0.42, 0.46, 0.96, 0.28);
+      wingShape.quadraticCurveTo(0.76, -0.06, 0.82, -0.26);
+      wingShape.quadraticCurveTo(0.56, -0.12, 0.46, -0.36);
+      wingShape.quadraticCurveTo(0.24, -0.16, 0, -0.24);
+      wingShape.closePath();
+
+      const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+        depth: 0.014,
+        bevelEnabled: true,
+        bevelThickness: 0.006,
+        bevelSize: 0.006,
+        bevelSegments: 2,
+      });
+
+      const wingPivots = [];
+      for (const side of [-1, 1]) {
+        const pivot = new THREE.Group();
+        const membrane = new THREE.Mesh(wingGeo, wingMembraneMat);
+        membrane.scale.x = side;
+        membrane.rotation.x = -Math.PI / 2;
+        membrane.castShadow = true;
+        pivot.add(membrane);
+
+        // Leading-edge golden wing spar
+        const sparCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(0, 0.01, 0),
+          new THREE.Vector3(side * 0.44, 0.04, -0.36),
+          new THREE.Vector3(side * 0.96, 0.0, -0.26),
+        ]);
+        const spar = new THREE.Mesh(new THREE.TubeGeometry(sparCurve, 14, 0.018, 6, false), goldHornMat);
+        pivot.add(spar);
+
+        root.add(pivot);
+        wingPivots.push({ pivot, side });
+      }
+
+      return {
+        group: root,
+        type: 'DRAGON',
+        label: 'Animated Celestial Dragon',
+        accentHex: 0xf59e0b,
+        palette: [0x14b8a6, 0xf59e0b, 0xf43f5e, 0xfef08a],
+        update(elapsed) {
+          // Orbital figure-8 celestial hover + serpentine spine wave
+          const speed = 3.8;
+          const headX = Math.sin(elapsed * 1.4) * 0.26;
+          const headY = 0.28 + Math.sin(elapsed * 2.3) * 0.12;
+          const headZ = 0.48;
+
+          headGroup.position.set(headX, headY, headZ);
+          headGroup.rotation.y = Math.cos(elapsed * 1.4) * 0.32;
+          headGroup.rotation.x = -Math.cos(elapsed * 2.3) * 0.14;
+          lowerJaw.rotation.x = 0.08 + Math.abs(Math.sin(elapsed * 2.6)) * 0.22;
+
+          for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i];
+            const phase = elapsed * speed - i * 0.44;
+            const t = i / (segments.length - 1);
+            const sx = headX * (1 - t * 0.4) + Math.sin(phase) * (0.14 + t * 0.26);
+            const sy = headY - t * 0.45 + Math.cos(phase * 0.85) * (0.09 + t * 0.12);
+            const sz = headZ - 0.22 - i * 0.135;
+            seg.position.set(sx, sy, sz);
+            seg.rotation.y = Math.cos(phase) * 0.36;
+            seg.rotation.z = Math.sin(phase) * 0.24;
+          }
+
+          // Attach wings to upper shoulder segment (index 2)
+          const shoulder = segments[2];
+          const flap = Math.sin(elapsed * 5.8) * 0.62 + 0.12;
+          for (const w of wingPivots) {
+            w.pivot.position.set(
+              shoulder.position.x + w.side * 0.12,
+              shoulder.position.y + 0.08,
+              shoulder.position.z
+            );
+            w.pivot.rotation.z = w.side * flap;
+            w.pivot.rotation.x = Math.cos(elapsed * 5.8) * 0.16;
+          }
+
+          root.rotation.y = Math.sin(elapsed * 0.65) * 0.42;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 3: ANIMATED IRIDESCENT 3D BUTTERFLY (👆 "L" Gesture)
+    // -------------------------------------------------------------------------
+    function createButterfly() {
+      const root = new THREE.Group();
+      const bodyAssembly = new THREE.Group();
+      root.add(bodyAssembly);
+
+      const bodyMat = new THREE.MeshStandardMaterial({
+        color: 0x1e1b4b,
+        roughness: 0.48,
+        metalness: 0.35,
+      });
+
+      const goldAccentMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.5,
+        metalness: 0.88,
+        roughness: 0.2,
+      });
+
+      const wingMat = new THREE.MeshPhysicalMaterial({
+        map: butterflyWingTexture,
+        emissive: 0x0c4a6e,
+        emissiveIntensity: 0.35,
+        metalness: 0.38,
+        roughness: 0.22,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12,
+        iridescence: 1.0,
+        iridescenceIOR: 1.38,
+        side: THREE.DoubleSide,
+      });
+
+      // Thorax, Head & Tapered Abdomen
+      const thorax = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.2, 8, 12), bodyMat);
+      thorax.rotation.x = Math.PI / 2;
+      thorax.castShadow = true;
+      bodyAssembly.add(thorax);
+
+      const abdomen = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.42, 12), bodyMat);
+      abdomen.rotation.x = -Math.PI / 2;
+      abdomen.position.z = -0.32;
+      bodyAssembly.add(abdomen);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.068, 14, 14), bodyMat);
+      head.position.z = 0.19;
+      bodyAssembly.add(head);
+
+      // Curved Antennae with Golden Club Tips
+      for (const side of [-1, 1]) {
+        const antCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.03, 0.03, 0.22),
+          new THREE.Vector3(side * 0.11, 0.16, 0.36),
+          new THREE.Vector3(side * 0.18, 0.24, 0.44),
+        ]);
+        const ant = new THREE.Mesh(new THREE.TubeGeometry(antCurve, 12, 0.008, 6, false), goldAccentMat);
+        bodyAssembly.add(ant);
+
+        const tip = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 8), goldAccentMat);
+        tip.position.set(side * 0.18, 0.24, 0.44);
+        bodyAssembly.add(tip);
+      }
+
+      // Forewing Shape (authentic scalloped butterfly profile)
+      const foreShape = new THREE.Shape();
+      foreShape.moveTo(0, 0);
+      foreShape.bezierCurveTo(0.25, 0.56, 0.88, 0.72, 0.96, 0.34);
+      foreShape.bezierCurveTo(1.02, 0.05, 0.72, -0.18, 0.38, -0.16);
+      foreShape.quadraticCurveTo(0.16, -0.14, 0, -0.06);
+      foreShape.closePath();
+
+      const foreGeo = new THREE.ExtrudeGeometry(foreShape, {
+        depth: 0.01,
+        bevelEnabled: true,
+        bevelThickness: 0.005,
+        bevelSize: 0.005,
+        bevelSegments: 2,
+      });
+      // Normalize UVs to 0..1 for procedural wing texture
+      normalizeShapeUVs(foreGeo);
+
+      // Hindwing Shape with graceful swallowtail lobe
+      const hindShape = new THREE.Shape();
+      hindShape.moveTo(0, -0.04);
+      hindShape.bezierCurveTo(0.32, -0.06, 0.68, -0.22, 0.62, -0.52);
+      hindShape.bezierCurveTo(0.56, -0.78, 0.26, -0.86, 0.18, -0.62);
+      hindShape.quadraticCurveTo(0.08, -0.44, 0, -0.22);
+      hindShape.closePath();
+
+      const hindGeo = new THREE.ExtrudeGeometry(hindShape, {
+        depth: 0.01,
+        bevelEnabled: true,
+        bevelThickness: 0.005,
+        bevelSize: 0.005,
+        bevelSegments: 2,
+      });
+      normalizeShapeUVs(hindGeo);
+
+      function normalizeShapeUVs(geo) {
+        geo.computeBoundingBox();
+        const bb = geo.boundingBox;
+        const sizeX = Math.max(0.001, bb.max.x - bb.min.x);
+        const sizeY = Math.max(0.001, bb.max.y - bb.min.y);
+        const pos = geo.attributes.position;
+        const uv = geo.attributes.uv;
+        for (let i = 0; i < pos.count; i++) {
+          uv.setXY(
+            i,
+            (pos.getX(i) - bb.min.x) / sizeX,
+            (pos.getY(i) - bb.min.y) / sizeY
+          );
+        }
+        uv.needsUpdate = true;
+      }
+
+      const forePivots = [];
+      const hindPivots = [];
+      for (const side of [-1, 1]) {
+        const fPivot = new THREE.Group();
+        fPivot.position.set(side * 0.04, 0.02, 0.05);
+        const fMesh = new THREE.Mesh(foreGeo, wingMat);
+        fMesh.scale.x = side;
+        fMesh.rotation.x = -Math.PI / 2;
+        fMesh.castShadow = true;
+        fPivot.add(fMesh);
+        bodyAssembly.add(fPivot);
+        forePivots.push({ pivot: fPivot, side });
+
+        const hPivot = new THREE.Group();
+        hPivot.position.set(side * 0.035, 0.01, -0.04);
+        const hMesh = new THREE.Mesh(hindGeo, wingMat);
+        hMesh.scale.x = side;
+        hMesh.rotation.x = -Math.PI / 2;
+        hMesh.castShadow = true;
+        hPivot.add(hMesh);
+        bodyAssembly.add(hPivot);
+        hindPivots.push({ pivot: hPivot, side });
+      }
+
+      bodyAssembly.rotation.x = 0.42;
+
+      return {
+        group: root,
+        type: 'BUTTERFLY',
+        label: 'Iridescent Morpho Butterfly',
+        accentHex: 0x38bdf8,
+        palette: [0x22d3ee, 0x818cf8, 0xc084fc, 0xfef08a],
+        update(elapsed) {
+          // Asymmetric lively wingbeat with hindwing lag
+          const flapWave = Math.sin(elapsed * 11.5);
+          const foreAngle = flapWave * 0.88 + 0.16;
+          const hindAngle = Math.sin(elapsed * 11.5 - 0.35) * 0.78 + 0.14;
+
+          for (const w of forePivots) {
+            w.pivot.rotation.z = w.side * foreAngle;
+          }
+          for (const w of hindPivots) {
+            w.pivot.rotation.z = w.side * hindAngle;
+          }
+
+          // Graceful figure-8 flutter around hand anchor
+          const orbitT = elapsed * 1.35;
+          bodyAssembly.position.x = Math.sin(orbitT) * 0.44;
+          bodyAssembly.position.y = Math.sin(orbitT * 2.0) * 0.18 + Math.cos(elapsed * 11.5) * 0.04;
+          bodyAssembly.position.z = Math.cos(orbitT) * 0.24;
+
+          // Bank naturally into flight velocity direction
+          bodyAssembly.rotation.y = Math.cos(orbitT) * 0.65;
+          bodyAssembly.rotation.z = -Math.sin(orbitT) * 0.25;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 4: 3D FRACTAL / STYLIZED TREE (✊ Single Fist — 2nd Toggle)
+    // -------------------------------------------------------------------------
+    function createFractalTree() {
+      const root = new THREE.Group();
+      const treePivot = new THREE.Group();
+      treePivot.position.y = -0.82; // grounded bottom-center inside AR box
+      root.add(treePivot);
+
+      const barkMat = new THREE.MeshStandardMaterial({
+        map: barkTexture,
+        color: 0x8c6244,
+        roughness: 0.88,
+        metalness: 0.04,
+      });
+
+      const foliageGeo = new THREE.IcosahedronGeometry(0.145, 1);
+      const foliageMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff, // tinted per-instance via setColorAt
+        roughness: 0.56,
+        metalness: 0.05,
+        flatShading: true,
+      });
+
+      const lanternMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.7,
+        roughness: 0.2,
+      });
+
+      // Flared Buttress Roots + Mossy Base Mound
+      const baseMound = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.34, 0.12, 10),
+        new THREE.MeshStandardMaterial({ color: 0x1e4d34, roughness: 0.86, metalness: 0.02 })
+      );
+      baseMound.position.y = 0.06;
+      baseMound.receiveShadow = true;
+      treePivot.add(baseMound);
+
+      const leafTransforms = [];
+      const lanternTips = [];
+
+      // Deterministic pseudo-random for rich, repeatable sculptural silhouette
+      let seed = 4219;
+      function rand() {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      }
+
+      const upVec = new THREE.Vector3(0, 1, 0);
+
+      function addBranch(startPos, direction, length, radiusBottom, depth) {
+        const radiusTop = radiusBottom * 0.66;
+        const endPos = startPos.clone().addScaledVector(direction, length);
+
+        const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, length, depth === 0 ? 10 : 7);
+        const mesh = new THREE.Mesh(geo, barkMat);
+        mesh.position.copy(startPos).addScaledVector(direction, length * 0.5);
+        mesh.quaternion.setFromUnitVectors(upVec, direction.clone().normalize());
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        treePivot.add(mesh);
+
+        if (depth >= 3) {
+          // Spawn cluster of 5 foliage puffs around terminal branch tip
+          for (let c = 0; c < 5; c++) {
+            const offset = new THREE.Vector3(
+              (rand() - 0.5) * 0.28,
+              (rand() - 0.3) * 0.22,
+              (rand() - 0.5) * 0.28
+            );
+            leafTransforms.push({
+              pos: endPos.clone().add(offset),
+              scale: 0.72 + rand() * 0.65,
+              rot: new THREE.Euler(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI),
+            });
+          }
+          if (rand() > 0.62) {
+            lanternTips.push(endPos.clone().add(new THREE.Vector3(0, -0.09, 0)));
+          }
+          return;
+        }
+
+        const childCount = depth === 0 ? 4 : depth === 1 ? 3 : 2;
+        const baseAzimuth = rand() * Math.PI * 2;
+        for (let i = 0; i < childCount; i++) {
+          const az = baseAzimuth + (i / childCount) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+          const spread = 0.42 + depth * 0.1 + rand() * 0.16;
+
+          // Build local tangent basis around parent direction
+          const ortho = Math.abs(direction.y) < 0.9 ? upVec : new THREE.Vector3(1, 0, 0);
+          const right = new THREE.Vector3().crossVectors(direction, ortho).normalize();
+          const forward = new THREE.Vector3().crossVectors(right, direction).normalize();
+
+          const childDir = direction
+            .clone()
+            .multiplyScalar(Math.cos(spread))
+            .addScaledVector(right, Math.sin(spread) * Math.cos(az))
+            .addScaledVector(forward, Math.sin(spread) * Math.sin(az))
+            .add(new THREE.Vector3(0, 0.14, 0)) // subtle phototropism upward
+            .normalize();
+
+          addBranch(
+            endPos,
+            childDir,
+            length * (0.68 + rand() * 0.12),
+            radiusTop,
+            depth + 1
+          );
+        }
+      }
+
+      // Start recursive growth from bottom-center trunk
+      addBranch(new THREE.Vector3(0, 0.08, 0), new THREE.Vector3(0.03, 1, -0.02).normalize(), 0.58, 0.105, 0);
+
+      // Build InstancedMesh for lush multi-tone foliage canopy
+      const foliageInstanced = new THREE.InstancedMesh(foliageGeo, foliageMat, leafTransforms.length);
+      foliageInstanced.castShadow = true;
+      foliageInstanced.receiveShadow = true;
+
+      const foliagePalette = [
+        new THREE.Color(0x10b981), // emerald
+        new THREE.Color(0x34d399), // luminous jade
+        new THREE.Color(0x84cc16), // sunlit chartreuse
+        new THREE.Color(0x059669), // deep canopy green
+        new THREE.Color(0xfde047), // golden crown highlight
+      ];
+
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < leafTransforms.length; i++) {
+        const lt = leafTransforms[i];
+        dummy.position.copy(lt.pos);
+        dummy.rotation.copy(lt.rot);
+        dummy.scale.setScalar(lt.scale);
+        dummy.updateMatrix();
+        foliageInstanced.setMatrixAt(i, dummy.matrix);
+
+        const tint = foliagePalette[Math.floor(rand() * foliagePalette.length)].clone();
+        tint.offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.08);
+        foliageInstanced.setColorAt(i, tint);
+      }
+      foliageInstanced.instanceMatrix.needsUpdate = true;
+      if (foliageInstanced.instanceColor) foliageInstanced.instanceColor.needsUpdate = true;
+      foliageInstanced.computeBoundingSphere();
+      treePivot.add(foliageInstanced);
+
+      // Spirit Lantern Blossoms hanging gently beneath canopy
+      const lanternGeo = new THREE.SphereGeometry(0.032, 10, 10);
+      const lanterns = [];
+      for (const tip of lanternTips.slice(0, 10)) {
+        const orb = new THREE.Mesh(lanternGeo, lanternMat);
+        orb.position.copy(tip);
+        treePivot.add(orb);
+        lanterns.push({ mesh: orb, baseY: tip.y, phase: rand() * Math.PI * 2 });
+      }
+
+      return {
+        group: root,
+        type: 'TREE',
+        label: 'Fractal Spirit Tree',
+        accentHex: 0x34d399,
+        palette: [0x10b981, 0x84cc16, 0x34d399, 0xfde047],
+        update(elapsed, age) {
+          // Smooth organic growth scale-up from the palm
+          const growT = THREE.MathUtils.clamp(age / 0.85, 0, 1);
+          // Overshoot elastic ease-out
+          const c1 = 1.4;
+          const c3 = c1 + 1;
+          const scaleY = 1 + c3 * Math.pow(growT - 1, 3) + c1 * Math.pow(growT - 1, 2);
+          const scaleXZ = 1 - Math.pow(1 - growT, 3);
+          treePivot.scale.set(Math.max(0.01, scaleXZ), Math.max(0.01, scaleY), Math.max(0.01, scaleXZ));
+
+          // Gentle wind sway & lantern pulse
+          treePivot.rotation.z = Math.sin(elapsed * 1.15) * 0.042;
+          treePivot.rotation.x = Math.cos(elapsed * 0.85) * 0.025;
+          root.rotation.y = elapsed * 0.22;
+
+          for (let i = 0; i < lanterns.length; i++) {
+            const l = lanterns[i];
+            l.mesh.position.y = l.baseY + Math.sin(elapsed * 2.4 + l.phase) * 0.025;
+          }
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 5: CELESTIAL ROTATING RINGS / ASTROLABE GYROSCOPE (✌️ Peace Sign)
+    // -------------------------------------------------------------------------
+    function createGyroRings() {
+      const root = new THREE.Group();
+
+      const goldMetalMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0x92400e,
+        emissiveIntensity: 0.35,
+        metalness: 0.92,
+        roughness: 0.16,
+      });
+
+      const cyanRingMat = new THREE.MeshPhysicalMaterial({
+        color: 0x22d3ee,
+        emissive: 0x0891b2,
+        emissiveIntensity: 0.55,
+        metalness: 0.72,
+        roughness: 0.18,
+        clearcoat: 0.9,
+      });
+
+      const coreMat = new THREE.MeshPhysicalMaterial({
+        color: 0xe0f2fe,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 1.45,
+        roughness: 0.08,
+        metalness: 0.2,
+        clearcoat: 1.0,
+      });
+
+      const gemMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfbbf24,
+        emissiveIntensity: 1.6,
+        roughness: 0.15,
+        metalness: 0.5,
+      });
+
+      // Pulsing octahedral crystal core
+      const coreMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), coreMat);
+      coreMesh.castShadow = true;
+      root.add(coreMesh);
+
+      const coreHalo = new THREE.Mesh(
+        new THREE.IcosahedronGeometry(0.29, 0),
+        new THREE.MeshBasicMaterial({ color: 0x67e8f9, wireframe: true, transparent: true, opacity: 0.48 })
+      );
+      root.add(coreHalo);
+
+      // 3 Nested Gimbal Rings with Cardinal Studs
+      const ringSpecs = [
+        { radius: 0.84, tube: 0.032, mat: goldMetalMat, studs: 8 },
+        { radius: 0.65, tube: 0.028, mat: cyanRingMat, studs: 6 },
+        { radius: 0.46, tube: 0.024, mat: goldMetalMat, studs: 4 },
+      ];
+
+      const studGeo = new THREE.OctahedronGeometry(0.042, 0);
+      const ringGroups = [];
+
+      ringSpecs.forEach((spec) => {
+        const rGroup = new THREE.Group();
+        const torus = new THREE.Mesh(new THREE.TorusGeometry(spec.radius, spec.tube, 18, 64), spec.mat);
+        torus.castShadow = true;
+        rGroup.add(torus);
+
+        // Inner hairline accent ring
+        const innerWire = new THREE.Mesh(
+          new THREE.TorusGeometry(spec.radius - 0.055, 0.007, 8, 48),
+          cyanRingMat
+        );
+        rGroup.add(innerWire);
+
+        for (let i = 0; i < spec.studs; i++) {
+          const a = (i / spec.studs) * Math.PI * 2;
+          const stud = new THREE.Mesh(studGeo, gemMat);
+          stud.position.set(Math.cos(a) * spec.radius, Math.sin(a) * spec.radius, 0);
+          rGroup.add(stud);
+        }
+
+        root.add(rGroup);
+        ringGroups.push(rGroup);
+      });
+
+      return {
+        group: root,
+        type: 'GYRO_RINGS',
+        label: 'Celestial Gyro Rings',
+        accentHex: 0x22d3ee,
+        palette: [0x22d3ee, 0xf59e0b, 0x7dd3fc, 0xfef08a],
+        update(elapsed) {
+          ringGroups[0].rotation.set(elapsed * 0.85, elapsed * 0.52, 0.25);
+          ringGroups[1].rotation.set(-elapsed * 1.15, elapsed * 0.9, Math.PI / 3);
+          ringGroups[2].rotation.set(elapsed * 1.45, -elapsed * 1.35, -elapsed * 0.6);
+
+          const pulse = 1 + Math.sin(elapsed * 4.2) * 0.1;
+          coreMesh.scale.setScalar(pulse);
+          coreMesh.rotation.y = elapsed * 1.8;
+          coreMesh.rotation.x = elapsed * 1.1;
+          coreHalo.rotation.y = -elapsed * 1.2;
+          coreHalo.rotation.z = elapsed * 0.7;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 6: FLOATING LIGHT ORBS CONSTELLATION (👍 Thumbs Up)
+    // -------------------------------------------------------------------------
+    function createLightOrbs() {
+      const root = new THREE.Group();
+
+      const coreOrbMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        emissive: 0xfbbf24,
+        emissiveIntensity: 1.75,
+        roughness: 0.08,
+        metalness: 0.15,
+        clearcoat: 1.0,
+      });
+
+      const haloRingMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+      });
+
+      // Central Sovereign Light Orb + Dual Halo
+      const centralGroup = new THREE.Group();
+      const centralOrb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 24, 24), coreOrbMat);
+      centralGroup.add(centralOrb);
+
+      const centralAura = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 20, 20),
+        new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.18, depthWrite: false })
+      );
+      centralGroup.add(centralAura);
+
+      const centralHalo = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.365, 48), haloRingMat);
+      centralGroup.add(centralHalo);
+      root.add(centralGroup);
+
+      // 6 Orbiting Radiant Satellite Orbs + Dynamic Constellation Filaments
+      const orbPalette = [0x22d3ee, 0xfbbf24, 0x818cf8, 0x34d399, 0xf472b6, 0x38bdf8];
+      const orbGeo = new THREE.SphereGeometry(0.115, 20, 20);
+      const miniRingGeo = new THREE.TorusGeometry(0.165, 0.01, 10, 32);
+      const miniRingMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.7,
+        metalness: 0.85,
+        roughness: 0.2,
+      });
+
+      const satellites = [];
+      for (let i = 0; i < 6; i++) {
+        const satGroup = new THREE.Group();
+        const cHex = orbPalette[i];
+        const satMat = new THREE.MeshPhysicalMaterial({
+          color: 0xffffff,
+          emissive: cHex,
+          emissiveIntensity: 1.4,
+          roughness: 0.12,
+          metalness: 0.2,
+          clearcoat: 1.0,
+        });
+        const sphere = new THREE.Mesh(orbGeo, satMat);
+        satGroup.add(sphere);
+
+        const ring = new THREE.Mesh(miniRingGeo, miniRingMat);
+        ring.rotation.x = Math.PI / 2.6;
+        satGroup.add(ring);
+
+        root.add(satGroup);
+        satellites.push({
+          group: satGroup,
+          ring,
+          radius: 0.56 + (i % 2) * 0.22,
+          speed: 0.9 + (i % 3) * 0.35,
+          phase: (i / 6) * Math.PI * 2,
+          yAmp: 0.22 + (i % 2) * 0.14,
+          inclination: (i % 3 - 1) * 0.45,
+        });
+      }
+
+      // Dynamic Glowing Constellation Lines connecting center & adjacent orbs
+      const linePositions = new Float32Array(12 * 2 * 3); // 6 spokes + 6 perimeter links
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.42,
+      });
+      const constellationLines = new THREE.LineSegments(lineGeo, lineMat);
+      root.add(constellationLines);
+
+      return {
+        group: root,
+        type: 'LIGHT_ORBS',
+        label: 'Floating Light Orbs',
+        accentHex: 0xfef08a,
+        palette: [0xfef08a, 0x22d3ee, 0x818cf8, 0x34d399],
+        update(elapsed) {
+          const corePulse = 1 + Math.sin(elapsed * 3.6) * 0.09;
+          centralOrb.scale.setScalar(corePulse);
+          centralHalo.rotation.x = Math.sin(elapsed * 1.2) * 0.65;
+          centralHalo.rotation.y = elapsed * 1.1;
+
+          for (let i = 0; i < satellites.length; i++) {
+            const s = satellites[i];
+            const ang = s.phase + elapsed * s.speed;
+            const x = Math.cos(ang) * s.radius;
+            const z = Math.sin(ang) * s.radius;
+            const y = Math.sin(ang * 1.5 + s.phase) * s.yAmp + Math.sin(ang) * s.inclination * 0.35;
+            s.group.position.set(x, y, z);
+            s.ring.rotation.y = elapsed * 2.4 + s.phase;
+            s.ring.rotation.z = Math.sin(elapsed * 1.5 + s.phase) * 0.5;
+          }
+
+          // Update live filament vertices
+          let ptr = 0;
+          for (let i = 0; i < satellites.length; i++) {
+            const pA = satellites[i].group.position;
+            const pB = satellites[(i + 1) % satellites.length].group.position;
+            // Spoke from center
+            linePositions[ptr++] = 0;
+            linePositions[ptr++] = 0;
+            linePositions[ptr++] = 0;
+            linePositions[ptr++] = pA.x;
+            linePositions[ptr++] = pA.y;
+            linePositions[ptr++] = pA.z;
+            // Perimeter link
+            linePositions[ptr++] = pA.x;
+            linePositions[ptr++] = pA.y;
+            linePositions[ptr++] = pA.z;
+            linePositions[ptr++] = pB.x;
+            linePositions[ptr++] = pB.y;
+            linePositions[ptr++] = pB.z;
+          }
+          lineGeo.attributes.position.needsUpdate = true;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 7: SINGULARITY GRAVITY WELL (👎 Thumbs Down)
+    // -------------------------------------------------------------------------
+    function createGravityWell() {
+      const root = new THREE.Group();
+      const tiltGroup = new THREE.Group();
+      tiltGroup.rotation.set(0.42, 0, -0.22);
+      root.add(tiltGroup);
+
+      // Pitch-black Event Horizon Core
+      const horizonMat = new THREE.MeshStandardMaterial({
+        color: 0x020308,
+        roughness: 0.06,
+        metalness: 0.95,
+      });
+      const horizon = new THREE.Mesh(new THREE.SphereGeometry(0.28, 32, 28), horizonMat);
+      tiltGroup.add(horizon);
+
+      // Photon Sphere Lensing Rim
+      const photonRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.31, 0.016, 16, 64),
+        new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.92 })
+      );
+      tiltGroup.add(photonRim);
+
+      // Multi-layered Tilted Accretion Disk Rings
+      const diskColors = [0xfef08a, 0xf97316, 0xa855f7, 0x4f46e5];
+      const diskMeshes = [];
+      for (let i = 0; i < 4; i++) {
+        const innerR = 0.36 + i * 0.14;
+        const outerR = innerR + 0.135;
+        const ringGeo = new THREE.RingGeometry(innerR, outerR, 64);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: diskColors[i],
+          transparent: true,
+          opacity: 0.78 - i * 0.14,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = Math.PI / 2;
+        tiltGroup.add(ring);
+        diskMeshes.push(ring);
+      }
+
+      // Gravitational Lensing Arch (warped vertical photon halo)
+      const lensArch = new THREE.Mesh(
+        new THREE.TorusGeometry(0.56, 0.022, 16, 64),
+        new THREE.MeshBasicMaterial({
+          color: 0xc084fc,
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      tiltGroup.add(lensArch);
+
+      // Polar Relativistic Plasma Jets
+      const jetMat = new THREE.MeshBasicMaterial({
+        color: 0x818cf8,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const jetGeo = new THREE.ConeGeometry(0.085, 0.78, 16, 1, true);
+      const topJet = new THREE.Mesh(jetGeo, jetMat);
+      topJet.position.y = 0.62;
+      topJet.rotation.x = Math.PI;
+      const bottomJet = new THREE.Mesh(jetGeo, jetMat);
+      bottomJet.position.y = -0.62;
+      tiltGroup.add(topJet, bottomJet);
+
+      // Orbiting Infalling Accretion Debris Shards
+      const shardGeo = new THREE.OctahedronGeometry(0.032, 0);
+      const shardMat = new THREE.MeshStandardMaterial({
+        color: 0xfdba74,
+        emissive: 0xf97316,
+        emissiveIntensity: 1.5,
+        roughness: 0.25,
+      });
+      const shards = [];
+      for (let i = 0; i < 16; i++) {
+        const m = new THREE.Mesh(shardGeo, shardMat);
+        tiltGroup.add(m);
+        shards.push({
+          mesh: m,
+          r: 0.44 + (i % 5) * 0.11,
+          speed: 2.2 + (5 - (i % 5)) * 0.55,
+          phase: (i / 16) * Math.PI * 2,
+        });
+      }
+
+      return {
+        group: root,
+        type: 'GRAVITY_WELL',
+        label: 'Singularity Gravity Well',
+        accentHex: 0xa855f7,
+        palette: [0xa855f7, 0xf97316, 0xfef08a, 0x6366f1],
+        update(elapsed) {
+          photonRim.lookAt(camera.position);
+          lensArch.rotation.y = elapsed * 0.65;
+
+          for (let i = 0; i < diskMeshes.length; i++) {
+            diskMeshes[i].rotation.z = -elapsed * (1.8 - i * 0.28);
+          }
+
+          const jetPulse = 0.85 + Math.sin(elapsed * 6.0) * 0.18;
+          topJet.scale.set(1, jetPulse, 1);
+          bottomJet.scale.set(1, jetPulse, 1);
+
+          for (let i = 0; i < shards.length; i++) {
+            const s = shards[i];
+            const ang = s.phase + elapsed * s.speed;
+            s.mesh.position.set(
+              Math.cos(ang) * s.r,
+              Math.sin(ang * 3 + s.phase) * 0.035,
+              Math.sin(ang) * s.r
+            );
+            s.mesh.rotation.y = ang * 2;
+          }
+          root.rotation.y = Math.sin(elapsed * 0.45) * 0.35;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 8: ARCANE PORTAL VORTEX / RUNIC STARGATE (👌 OK Sign)
+    // -------------------------------------------------------------------------
+    function createRunePortal() {
+      const root = new THREE.Group();
+
+      const obsidianMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.82,
+        roughness: 0.3,
+      });
+
+      const runeGoldMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.25,
+        metalness: 0.9,
+        roughness: 0.18,
+      });
+
+      const cyanEnergyMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      // Outer Heavy Stargate Ring
+      const outerFrame = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.068, 16, 48), obsidianMat);
+      outerFrame.castShadow = true;
+      root.add(outerFrame);
+
+      const goldTrim = new THREE.Mesh(new THREE.TorusGeometry(0.69, 0.018, 12, 64), runeGoldMat);
+      root.add(goldTrim);
+
+      // 12 Floating Runic Keystone Chevrons around Gate Perimeter
+      const chevronGeo = new THREE.BoxGeometry(0.075, 0.14, 0.085);
+      const chevrons = [];
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const chev = new THREE.Mesh(chevronGeo, i % 3 === 0 ? runeGoldMat : obsidianMat);
+        chev.position.set(Math.cos(a) * 0.83, Math.sin(a) * 0.83, 0);
+        chev.rotation.z = a - Math.PI / 2;
+        root.add(chev);
+        chevrons.push({ mesh: chev, baseR: 0.83, angle: a, isAccent: i % 3 === 0 });
+      }
+
+      // Swirling Multi-Arm Dimensional Spiral Vortex inside the Portal
+      const vortexGroup = new THREE.Group();
+      const spiralColors = [0x22d3ee, 0x818cf8, 0x38bdf8, 0xfef08a];
+      for (let arm = 0; arm < 4; arm++) {
+        const pts = [];
+        const baseA = (arm / 4) * Math.PI * 2;
+        for (let k = 0; k <= 26; k++) {
+          const t = k / 26;
+          const r = 0.05 + t * 0.6;
+          const a = baseA + t * Math.PI * 2.35;
+          pts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, (1 - t) * 0.18 - 0.09));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const tube = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 32, 0.018, 6, false),
+          new THREE.MeshBasicMaterial({
+            color: spiralColors[arm],
+            transparent: true,
+            opacity: 0.82,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        vortexGroup.add(tube);
+      }
+
+      const portalDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(0.66, 48),
+        new THREE.MeshBasicMaterial({
+          color: 0x0e7490,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      vortexGroup.add(portalDisc);
+      root.add(vortexGroup);
+
+      // Inner Counter-Rotating Runic Ring
+      const innerRing = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.012, 10, 48), cyanEnergyMat);
+      root.add(innerRing);
+
+      return {
+        group: root,
+        type: 'RUNE_PORTAL',
+        label: 'Arcane Portal Vortex',
+        accentHex: 0x22d3ee,
+        palette: [0x22d3ee, 0xf59e0b, 0x818cf8, 0xe0f2fe],
+        update(elapsed) {
+          vortexGroup.rotation.z = -elapsed * 2.6;
+          innerRing.rotation.z = elapsed * 1.4;
+          innerRing.rotation.x = Math.sin(elapsed * 1.8) * 0.35;
+
+          for (let i = 0; i < chevrons.length; i++) {
+            const c = chevrons[i];
+            const drift = Math.sin(elapsed * 3.2 + i * 0.6) * (c.isAccent ? 0.045 : 0.02);
+            const r = c.baseR + drift;
+            c.mesh.position.set(Math.cos(c.angle) * r, Math.sin(c.angle) * r, Math.cos(elapsed * 2.4 + i) * 0.03);
+          }
+          root.rotation.y = Math.sin(elapsed * 0.7) * 0.38;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 9: ARC LIGHTNING TESLA PLASMA COIL (🤘 Rock / Metal Horns)
+    // -------------------------------------------------------------------------
+    function createTeslaCoil() {
+      const root = new THREE.Group();
+
+      const titaniumMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        metalness: 0.9,
+        roughness: 0.24,
+      });
+
+      const copperMat = new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        emissive: 0x78350f,
+        emissiveIntensity: 0.25,
+        metalness: 0.88,
+        roughness: 0.22,
+      });
+
+      const plasmaCoreMat = new THREE.MeshPhysicalMaterial({
+        color: 0xc084fc,
+        emissive: 0x9333ea,
+        emissiveIntensity: 2.5,
+        roughness: 0.1,
+        metalness: 0.2,
+        clearcoat: 1.0,
+      });
+
+      // Central High-Voltage Plasma Core + Twin Toroidal Collector Rings
+      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 2), plasmaCoreMat);
+      root.add(core);
+
+      const copperCoil = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.036, 14, 48), copperMat);
+      copperCoil.rotation.x = Math.PI / 2;
+      copperCoil.castShadow = true;
+      root.add(copperCoil);
+
+      const outerCageA = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.026, 12, 48), titaniumMat);
+      const outerCageB = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.026, 12, 48), titaniumMat);
+      outerCageB.rotation.y = Math.PI / 2;
+      root.add(outerCageA, outerCageB);
+
+      // 6 Electrode Prongs positioned around the collector perimeter
+      const prongGeo = new THREE.ConeGeometry(0.045, 0.18, 8);
+      const electrodePos = [
+        new THREE.Vector3(0.72, 0, 0),
+        new THREE.Vector3(-0.72, 0, 0),
+        new THREE.Vector3(0, 0.72, 0),
+        new THREE.Vector3(0, -0.72, 0),
+        new THREE.Vector3(0, 0, 0.72),
+        new THREE.Vector3(0, 0, -0.72),
+      ];
+      electrodePos.forEach((p) => {
+        const prong = new THREE.Mesh(prongGeo, copperMat);
+        prong.position.copy(p);
+        prong.lookAt(0, 0, 0);
+        prong.rotateX(Math.PI / 2);
+        root.add(prong);
+      });
+
+      // 8 Dynamic Jagged 3D Arc Lightning Bolts shooting from core to outer cage
+      const ARC_SEGS = 10;
+      const arcs = [];
+      const arcMatCyan = new THREE.LineBasicMaterial({
+        color: new THREE.Color(0x38bdf8).multiplyScalar(2.4),
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const arcMatViolet = new THREE.LineBasicMaterial({
+        color: new THREE.Color(0xe879f9).multiplyScalar(2.4),
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+
+      for (let a = 0; a < 8; a++) {
+        const pts = new Float32Array((ARC_SEGS + 1) * 3);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+        const line = new THREE.Line(geo, a % 2 === 0 ? arcMatCyan : arcMatViolet);
+        root.add(line);
+        arcs.push({ geo, pts, targetIdx: a % electrodePos.length, seed: a * 17.3 });
+      }
+
+      let lastArcJitter = 0;
+
+      return {
+        group: root,
+        type: 'TESLA_COIL',
+        label: 'Arc Lightning Tesla Coil',
+        accentHex: 0xc084fc,
+        palette: [0xc084fc, 0x38bdf8, 0xf43f5e, 0xffffff],
+        update(elapsed) {
+          outerCageA.rotation.x = elapsed * 1.1;
+          outerCageA.rotation.y = elapsed * 0.7;
+          outerCageB.rotation.z = -elapsed * 1.3;
+          outerCageB.rotation.x = elapsed * 0.5;
+          copperCoil.rotation.z = elapsed * 2.2;
+
+          const pulse = 1 + Math.sin(elapsed * 14.0) * 0.08;
+          core.scale.setScalar(pulse);
+
+          // Regenerate jagged electric bolt vertices at ~24Hz for crackling realism
+          if (elapsed - lastArcJitter > 0.04) {
+            lastArcJitter = elapsed;
+            for (let a = 0; a < arcs.length; a++) {
+              const arc = arcs[a];
+              const theta = elapsed * 2.1 + arc.seed;
+              const phi = Math.sin(elapsed * 1.7 + a) * 1.2;
+              const tx = Math.cos(theta) * Math.cos(phi) * 0.72;
+              const ty = Math.sin(phi) * 0.72;
+              const tz = Math.sin(theta) * Math.cos(phi) * 0.72;
+
+              for (let s = 0; s <= ARC_SEGS; s++) {
+                const t = s / ARC_SEGS;
+                const jitter = s === 0 || s === ARC_SEGS ? 0 : Math.sin(t * Math.PI) * 0.14;
+                arc.pts[s * 3] = tx * t + (Math.random() - 0.5) * jitter;
+                arc.pts[s * 3 + 1] = ty * t + (Math.random() - 0.5) * jitter;
+                arc.pts[s * 3 + 2] = tz * t + (Math.random() - 0.5) * jitter;
+              }
+              arc.geo.attributes.position.needsUpdate = true;
+            }
+          }
+          root.rotation.y = elapsed * 0.55;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 10: CRYSTALLINE PRISM HEART & PULSE RINGS (🤟 I Love You Sign)
+    // -------------------------------------------------------------------------
+    function createPrismHeart() {
+      const root = new THREE.Group();
+
+      // Sculpted 3D Beveled Crystal Heart Shape
+      const hShape = new THREE.Shape();
+      hShape.moveTo(0, -0.44);
+      hShape.bezierCurveTo(0.05, -0.36, 0.52, -0.04, 0.52, 0.24);
+      hShape.bezierCurveTo(0.52, 0.48, 0.24, 0.56, 0.0, 0.34);
+      hShape.bezierCurveTo(-0.24, 0.56, -0.52, 0.48, -0.52, 0.24);
+      hShape.bezierCurveTo(-0.52, -0.04, -0.05, -0.36, 0, -0.44);
+
+      const heartGeo = new THREE.ExtrudeGeometry(hShape, {
+        depth: 0.18,
+        bevelEnabled: true,
+        bevelThickness: 0.11,
+        bevelSize: 0.08,
+        bevelSegments: 4,
+      });
+      heartGeo.center();
+
+      const rubyMat = new THREE.MeshPhysicalMaterial({
+        color: 0xf43f5e,
+        emissive: 0xbe123c,
+        emissiveIntensity: 0.58,
+        roughness: 0.14,
+        metalness: 0.18,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        iridescence: 0.85,
+      });
+
+      const heartMesh = new THREE.Mesh(heartGeo, rubyMat);
+      heartMesh.castShadow = true;
+      root.add(heartMesh);
+
+      const roseGoldMat = new THREE.MeshStandardMaterial({
+        color: 0xfda4af,
+        emissive: 0xf472b6,
+        emissiveIntensity: 0.65,
+        metalness: 0.86,
+        roughness: 0.18,
+      });
+
+      // Twin Tilted Orbital Ribbons + Floating Diamond Shards
+      const ribbonA = new THREE.Mesh(new THREE.TorusGeometry(0.74, 0.016, 12, 64), roseGoldMat);
+      ribbonA.rotation.set(1.15, 0.4, 0);
+      const ribbonB = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.014, 12, 64), roseGoldMat);
+      ribbonB.rotation.set(-1.15, -0.5, 0.3);
+      root.add(ribbonA, ribbonB);
+
+      const shardGeo = new THREE.OctahedronGeometry(0.052, 0);
+      const shards = [];
+      for (let i = 0; i < 8; i++) {
+        const s = new THREE.Mesh(shardGeo, roseGoldMat);
+        root.add(s);
+        shards.push({ mesh: s, phase: (i / 8) * Math.PI * 2, r: 0.68 + (i % 2) * 0.14 });
+      }
+
+      return {
+        group: root,
+        type: 'PRISM_HEART',
+        label: 'Crystalline Prism Heart',
+        accentHex: 0xf43f5e,
+        palette: [0xf43f5e, 0xfda4af, 0xfef08a, 0xf472b6],
+        update(elapsed) {
+          // Authentic double-pulse heartbeat rhythm
+          const beatPhase = (elapsed * 1.4) % 1;
+          const beat1 = Math.exp(-Math.pow((beatPhase - 0.14) * 14, 2)) * 0.14;
+          const beat2 = Math.exp(-Math.pow((beatPhase - 0.34) * 14, 2)) * 0.09;
+          heartMesh.scale.setScalar(1 + beat1 + beat2);
+
+          ribbonA.rotation.z = elapsed * 1.1;
+          ribbonB.rotation.z = -elapsed * 1.35;
+
+          for (let i = 0; i < shards.length; i++) {
+            const sh = shards[i];
+            const ang = sh.phase + elapsed * 1.2;
+            sh.mesh.position.set(
+              Math.cos(ang) * sh.r,
+              Math.sin(ang * 2) * 0.24,
+              Math.sin(ang) * sh.r
+            );
+            sh.mesh.rotation.y = elapsed * 2.5 + sh.phase;
+          }
+          root.rotation.y = Math.sin(elapsed * 0.9) * 0.5;
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 11: BIOLUMINESCENT OCEAN WAVE SPIRAL (🤙 Shaka Sign)
+    // -------------------------------------------------------------------------
+    function createWaveSpiral() {
+      const root = new THREE.Group();
+
+      const aquaGlassMat = new THREE.MeshPhysicalMaterial({
+        color: 0x06b6d4,
+        emissive: 0x0e7490,
+        emissiveIntensity: 0.45,
+        roughness: 0.16,
+        metalness: 0.2,
+        clearcoat: 1.0,
+        iridescence: 0.9,
+        transparent: true,
+        opacity: 0.9,
+      });
+
+      const deepSeaMat = new THREE.MeshPhysicalMaterial({
+        color: 0x2563eb,
+        emissive: 0x1d4ed8,
+        emissiveIntensity: 0.42,
+        roughness: 0.22,
+        metalness: 0.28,
+        clearcoat: 0.85,
+      });
+
+      const pearlMat = new THREE.MeshPhysicalMaterial({
+        color: 0xecfeff,
+        emissive: 0x67e8f9,
+        emissiveIntensity: 1.2,
+        roughness: 0.1,
+        metalness: 0.15,
+        clearcoat: 1.0,
+      });
+
+      // Central Luminous Sea Pearl
+      const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.2, 24, 24), pearlMat);
+      root.add(pearl);
+
+      // 3 Intertwined Helical Wave Ribbons
+      const ribbons = [];
+      for (let r = 0; r < 3; r++) {
+        const pts = [];
+        const baseA = (r / 3) * Math.PI * 2;
+        for (let k = 0; k <= 32; k++) {
+          const t = k / 32;
+          const a = baseA + t * Math.PI * 2.8;
+          const rad = 0.26 + Math.sin(t * Math.PI) * 0.56;
+          const y = (t - 0.5) * 1.15;
+          pts.push(new THREE.Vector3(Math.cos(a) * rad, y, Math.sin(a) * rad));
+        }
+        const curve = new THREE.CatmullRomCurve3(pts);
+        const tube = new THREE.Mesh(
+          new THREE.TubeGeometry(curve, 44, 0.042, 10, false),
+          r % 2 === 0 ? aquaGlassMat : deepSeaMat
+        );
+        tube.castShadow = true;
+        root.add(tube);
+        ribbons.push(tube);
+      }
+
+      // Cresting Foam Bubble Droplets spiraling along the waves
+      const bubbleGeo = new THREE.SphereGeometry(0.042, 12, 12);
+      const bubbles = [];
+      for (let i = 0; i < 14; i++) {
+        const b = new THREE.Mesh(bubbleGeo, pearlMat);
+        root.add(b);
+        bubbles.push({
+          mesh: b,
+          phase: (i / 14) * Math.PI * 2,
+          r: 0.42 + (i % 4) * 0.12,
+          speed: 1.4 + (i % 3) * 0.35,
+          yOff: ((i / 14) - 0.5) * 0.95,
+        });
+      }
+
+      return {
+        group: root,
+        type: 'WAVE_SPIRAL',
+        label: 'Bioluminescent Wave Spiral',
+        accentHex: 0x06b6d4,
+        palette: [0x06b6d4, 0x3b82f6, 0x67e8f9, 0xecfeff],
+        update(elapsed) {
+          root.rotation.y = elapsed * 1.35;
+          pearl.position.y = Math.sin(elapsed * 2.8) * 0.08;
+          pearl.scale.setScalar(1 + Math.sin(elapsed * 3.4) * 0.09);
+
+          for (let i = 0; i < ribbons.length; i++) {
+            ribbons[i].position.y = Math.sin(elapsed * 2.4 + i * 2.1) * 0.06;
+          }
+
+          for (let i = 0; i < bubbles.length; i++) {
+            const b = bubbles[i];
+            const ang = b.phase + elapsed * b.speed;
+            b.mesh.position.set(
+              Math.cos(ang) * b.r,
+              b.yOff + Math.sin(elapsed * 2.6 + b.phase) * 0.12,
+              Math.sin(ang) * b.r
+            );
+          }
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 12: TRI-BLADE HARMONIC CRYSTAL SPIRE (3️⃣ Three Fingers)
+    // -------------------------------------------------------------------------
+    function createCrystalSpire() {
+      const root = new THREE.Group();
+
+      const amethystMat = new THREE.MeshPhysicalMaterial({
+        color: 0xa855f7,
+        emissive: 0x6b21a8,
+        emissiveIntensity: 0.48,
+        roughness: 0.14,
+        metalness: 0.22,
+        clearcoat: 1.0,
+        flatShading: true,
+      });
+
+      const quartzMat = new THREE.MeshPhysicalMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.45,
+        roughness: 0.12,
+        metalness: 0.25,
+        clearcoat: 1.0,
+        flatShading: true,
+      });
+
+      const goldBandMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xb45309,
+        emissiveIntensity: 0.45,
+        metalness: 0.92,
+        roughness: 0.18,
+      });
+
+      function buildCrystalShard(radius, height, mat) {
+        const g = new THREE.Group();
+        const upper = new THREE.Mesh(new THREE.ConeGeometry(radius, height * 0.62, 6), mat);
+        upper.position.y = height * 0.31;
+        upper.castShadow = true;
+        const lower = new THREE.Mesh(new THREE.ConeGeometry(radius, height * 0.38, 6), mat);
+        lower.rotation.x = Math.PI;
+        lower.position.y = -height * 0.19;
+        g.add(upper, lower);
+        return g;
+      }
+
+      // Central Levitating Main Crystal Prism
+      const mainSpire = buildCrystalShard(0.22, 1.18, amethystMat);
+      root.add(mainSpire);
+
+      // 3 Orbiting Satellite Crystal Obelisks
+      const satellites = [];
+      for (let i = 0; i < 3; i++) {
+        const sat = buildCrystalShard(0.12, 0.72, i % 2 === 0 ? quartzMat : amethystMat);
+        root.add(sat);
+        satellites.push({ mesh: sat, phase: (i / 3) * Math.PI * 2 });
+      }
+
+      // Two Triangular Geometric Halo Rings
+      const triRingTop = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.018, 8, 3), goldBandMat);
+      triRingTop.rotation.x = Math.PI / 2;
+      triRingTop.position.y = 0.28;
+      const triRingBot = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.016, 8, 3), goldBandMat);
+      triRingBot.rotation.x = Math.PI / 2;
+      triRingBot.position.y = -0.28;
+      root.add(triRingTop, triRingBot);
+
+      return {
+        group: root,
+        type: 'CRYSTAL_SPIRE',
+        label: 'Tri-Blade Crystal Spire',
+        accentHex: 0xa855f7,
+        palette: [0xa855f7, 0x38bdf8, 0xfbbf24, 0xe879f9],
+        update(elapsed) {
+          mainSpire.rotation.y = elapsed * 0.85;
+          mainSpire.position.y = Math.sin(elapsed * 2.2) * 0.07;
+
+          triRingTop.rotation.z = elapsed * 1.1;
+          triRingBot.rotation.z = -elapsed * 1.3;
+
+          for (let i = 0; i < satellites.length; i++) {
+            const s = satellites[i];
+            const ang = s.phase + elapsed * 1.15;
+            s.mesh.position.set(
+              Math.cos(ang) * 0.54,
+              Math.sin(elapsed * 2.8 + s.phase) * 0.16,
+              Math.sin(ang) * 0.54
+            );
+            s.mesh.rotation.y = -ang * 1.5;
+            s.mesh.rotation.z = Math.sin(elapsed * 1.8 + s.phase) * 0.14;
+          }
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 13: DNA DOUBLE HELIX ENERGY STRAND (4️⃣ Four Fingers)
+    // -------------------------------------------------------------------------
+    function createDNAHelix() {
+      const root = new THREE.Group();
+      const helixGroup = new THREE.Group();
+      helixGroup.rotation.z = 0.22;
+      root.add(helixGroup);
+
+      const strandAMat = new THREE.MeshPhysicalMaterial({
+        color: 0x22d3ee,
+        emissive: 0x0891b2,
+        emissiveIntensity: 0.65,
+        metalness: 0.6,
+        roughness: 0.2,
+        clearcoat: 0.9,
+      });
+
+      const strandBMat = new THREE.MeshPhysicalMaterial({
+        color: 0xf59e0b,
+        emissive: 0xb45309,
+        emissiveIntensity: 0.65,
+        metalness: 0.7,
+        roughness: 0.2,
+        clearcoat: 0.9,
+      });
+
+      const ptsA = [];
+      const ptsB = [];
+      const height = 1.56;
+      const radius = 0.36;
+      const turns = 1.85;
+
+      for (let i = 0; i <= 40; i++) {
+        const t = i / 40;
+        const y = (t - 0.5) * height;
+        const a = t * Math.PI * 2 * turns;
+        ptsA.push(new THREE.Vector3(Math.cos(a) * radius, y, Math.sin(a) * radius));
+        ptsB.push(new THREE.Vector3(Math.cos(a + Math.PI) * radius, y, Math.sin(a + Math.PI) * radius));
+      }
+
+      const tubeA = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ptsA), 48, 0.036, 10, false),
+        strandAMat
+      );
+      const tubeB = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ptsB), 48, 0.036, 10, false),
+        strandBMat
+      );
+      tubeA.castShadow = true;
+      tubeB.castShadow = true;
+      helixGroup.add(tubeA, tubeB);
+
+      // 11 Glowing Base-Pair Rungs with Nucleotide Nodes
+      const rungGeo = new THREE.CylinderGeometry(0.014, 0.014, radius * 2, 8);
+      const nodeGeo = new THREE.SphereGeometry(0.044, 12, 12);
+      const baseColors = [0x34d399, 0xf43f5e, 0x818cf8, 0xfef08a];
+      const baseMats = baseColors.map(
+        (hex) =>
+          new THREE.MeshStandardMaterial({
+            color: hex,
+            emissive: hex,
+            emissiveIntensity: 0.85,
+            roughness: 0.22,
+            metalness: 0.35,
+          })
+      );
+
+      const up = new THREE.Vector3(0, 1, 0);
+      const rungs = [];
+      for (let i = 1; i <= 11; i++) {
+        const t = i / 12;
+        const y = (t - 0.5) * height;
+        const a = t * Math.PI * 2 * turns;
+        const p1 = new THREE.Vector3(Math.cos(a) * radius, y, Math.sin(a) * radius);
+        const p2 = new THREE.Vector3(Math.cos(a + Math.PI) * radius, y, Math.sin(a + Math.PI) * radius);
+        const dir = p2.clone().sub(p1).normalize();
+
+        const rung = new THREE.Mesh(rungGeo, baseMats[i % 4]);
+        rung.position.set(0, y, 0);
+        rung.quaternion.setFromUnitVectors(up, dir);
+        helixGroup.add(rung);
+
+        const node1 = new THREE.Mesh(nodeGeo, baseMats[i % 4]);
+        node1.position.copy(p1);
+        const node2 = new THREE.Mesh(nodeGeo, baseMats[(i + 2) % 4]);
+        node2.position.copy(p2);
+        helixGroup.add(node1, node2);
+        rungs.push(node1, node2);
+      }
+
+      return {
+        group: root,
+        type: 'DNA_HELIX',
+        label: 'DNA Double Helix Strand',
+        accentHex: 0x34d399,
+        palette: [0x22d3ee, 0xf59e0b, 0x34d399, 0xf43f5e],
+        update(elapsed) {
+          helixGroup.rotation.y = elapsed * 1.7;
+          helixGroup.position.y = Math.sin(elapsed * 2.2) * 0.06;
+          const pScale = 1 + Math.sin(elapsed * 4.5) * 0.12;
+          for (let i = 0; i < rungs.length; i++) {
+            rungs[i].scale.setScalar(i % 2 === 0 ? pScale : 2 - pScale);
+          }
+        },
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL 14: MINI SOLAR SYSTEM ORRERY (🖖 Vulcan Salute)
+    // -------------------------------------------------------------------------
+    function createSolarOrrery() {
+      const root = new THREE.Group();
+      const ecliptic = new THREE.Group();
+      ecliptic.rotation.x = 0.42;
+      root.add(ecliptic);
+
+      // Radiant Molten-Gold Star Core + Corona
+      const sunMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 2.1,
+        roughness: 0.18,
+      });
+      const sun = new THREE.Mesh(new THREE.SphereGeometry(0.22, 24, 24), sunMat);
+      ecliptic.add(sun);
+
+      const corona = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28, 20, 20),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.22, depthWrite: false })
+      );
+      ecliptic.add(corona);
+
+      const orbitLineMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+      });
+
+      // 4 Distinct Procedural Planets along Keplerian Orbits
+      const planetSpecs = [
+        { r: 0.38, size: 0.055, color: 0xf97316, speed: 2.4, phase: 0.4, hasRing: false, hasMoon: false },
+        { r: 0.54, size: 0.075, color: 0x0ea5e9, speed: 1.65, phase: 2.1, hasRing: false, hasMoon: true },
+        { r: 0.74, size: 0.1, color: 0x818cf8, speed: 1.05, phase: 4.0, hasRing: true, hasMoon: false },
+        { r: 0.92, size: 0.068, color: 0x34d399, speed: 0.72, phase: 5.4, hasRing: false, hasMoon: false },
+      ];
+
+      const planets = [];
+      planetSpecs.forEach((spec) => {
+        const track = new THREE.Mesh(new THREE.RingGeometry(spec.r - 0.005, spec.r + 0.005, 64), orbitLineMat);
+        track.rotation.x = Math.PI / 2;
+        ecliptic.add(track);
+
+        const pGroup = new THREE.Group();
+        const pMat = new THREE.MeshPhysicalMaterial({
+          color: spec.color,
+          emissive: spec.color,
+          emissiveIntensity: 0.24,
+          roughness: 0.34,
+          metalness: 0.22,
+          clearcoat: 0.55,
+        });
+        const sphere = new THREE.Mesh(new THREE.SphereGeometry(spec.size, 18, 18), pMat);
+        sphere.castShadow = true;
+        pGroup.add(sphere);
+
+        if (spec.hasRing) {
+          const saturnRing = new THREE.Mesh(
+            new THREE.RingGeometry(spec.size * 1.4, spec.size * 2.15, 36),
+            new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+          );
+          saturnRing.rotation.set(Math.PI / 2.4, 0.3, 0);
+          pGroup.add(saturnRing);
+        }
+
+        let moon = null;
+        if (spec.hasMoon) {
+          moon = new THREE.Mesh(
+            new THREE.SphereGeometry(0.024, 10, 10),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 })
+          );
+          pGroup.add(moon);
+        }
+
+        ecliptic.add(pGroup);
+        planets.push({ group: pGroup, moon, spec });
+      });
+
+      return {
+        group: root,
+        type: 'SOLAR_ORRERY',
+        label: 'Mini Solar System Orrery',
+        accentHex: 0xfbbf24,
+        palette: [0xfbbf24, 0x0ea5e9, 0x818cf8, 0x34d399],
+        update(elapsed) {
+          sun.rotation.y = elapsed * 0.6;
+          corona.scale.setScalar(1 + Math.sin(elapsed * 3.8) * 0.08);
+
+          for (let i = 0; i < planets.length; i++) {
+            const p = planets[i];
+            const ang = p.spec.phase + elapsed * p.spec.speed;
+            p.group.position.set(Math.cos(ang) * p.spec.r, 0, Math.sin(ang) * p.spec.r);
+            p.group.rotation.y = elapsed * 1.4;
+            if (p.moon) {
+              const mAng = elapsed * 4.5;
+              p.moon.position.set(Math.cos(mAng) * 0.13, 0.02, Math.sin(mAng) * 0.13);
+            }
+          }
+          ecliptic.rotation.y = elapsed * 0.25;
+        },
+      };
+    }
+
+    /* =========================================================================
+       6. GPU-FRIENDLY 3D PARTICLE SYSTEM (BURSTS, VORTEX DISSOLVE, SHOCKWAVE)
+       ========================================================================= */
+    const activeParticleSystems = [];
+    const _tmpVec = new THREE.Vector3();
+    const _tmpColor = new THREE.Color();
+    const _cyanColor = new THREE.Color(0x22d3ee);
+    const _goldColor = new THREE.Color(0xf59e0b);
+
+    function spawnParticleBurst({
+      origin,
+      count = 260,
+      colors = [0x22d3ee, 0xf59e0b, 0xffffff],
+      mode = 'BURST', // 'BURST' | 'VORTEX' | 'SHOCKWAVE'
+      sampleRoot = null,
+      size = 0.14,
+      lifetime = 1.6,
+    }) {
+      const positions = new Float32Array(count * 3);
+      const velocities = new Float32Array(count * 3);
+      const colorArr = new Float32Array(count * 3);
+      const phases = new Float32Array(count);
+
+      // Optional: sample real world positions from the dissolving 3D mesh!
+      const sampledPoints = [];
+      if (mode === 'VORTEX' && sampleRoot) {
+        sampleRoot.updateMatrixWorld(true);
+        sampleRoot.traverse((child) => {
+          if (child.isMesh && child.geometry && child.geometry.attributes.position) {
+            const posAttr = child.geometry.attributes.position;
+            const step = Math.max(1, Math.floor(posAttr.count / 90));
+            for (let i = 0; i < posAttr.count; i += step) {
+              const v = new THREE.Vector3(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
+              v.applyMatrix4(child.matrixWorld);
+              sampledPoints.push(v);
+            }
+          }
+        });
+      }
+
+      for (let i = 0; i < count; i++) {
+        const i3 = i * 3;
+        const hex = colors[i % colors.length];
+        _tmpColor.setHex(hex);
+        _tmpColor.offsetHSL((Math.random() - 0.5) * 0.04, 0, (Math.random() - 0.5) * 0.1);
+        colorArr[i3] = _tmpColor.r;
+        colorArr[i3 + 1] = _tmpColor.g;
+        colorArr[i3 + 2] = _tmpColor.b;
+        phases[i] = Math.random() * Math.PI * 2;
+
+        if (mode === 'VORTEX') {
+          if (sampledPoints.length > 0) {
+            const sp = sampledPoints[i % sampledPoints.length];
+            positions[i3] = sp.x + (Math.random() - 0.5) * 0.08;
+            positions[i3 + 1] = sp.y + (Math.random() - 0.5) * 0.08;
+            positions[i3 + 2] = sp.z + (Math.random() - 0.5) * 0.08;
+          } else {
+            const r = Math.random() * 0.7;
+            const a = Math.random() * Math.PI * 2;
+            positions[i3] = origin.x + Math.cos(a) * r;
+            positions[i3 + 1] = origin.y + (Math.random() - 0.5) * 0.9;
+            positions[i3 + 2] = origin.z + Math.sin(a) * r;
+          }
+          // Initial upward lift + radial drift (swirl computed dynamically in tick)
+          velocities[i3] = (Math.random() - 0.5) * 0.55;
+          velocities[i3 + 1] = 0.85 + Math.random() * 1.4;
+          velocities[i3 + 2] = (Math.random() - 0.5) * 0.55;
+        } else if (mode === 'SHOCKWAVE') {
+          positions[i3] = origin.x;
+          positions[i3 + 1] = origin.y;
+          positions[i3 + 2] = origin.z;
+
+          if (i < count * 0.55) {
+            // Crisp equatorial expanding shockwave ring
+            const theta = (i / (count * 0.55)) * Math.PI * 2 + (Math.random() - 0.5) * 0.06;
+            const spd = 4.6 + Math.random() * 1.5;
+            velocities[i3] = Math.cos(theta) * spd;
+            velocities[i3 + 1] = Math.sin(theta) * spd;
+            velocities[i3 + 2] = (Math.random() - 0.5) * 0.9;
+          } else {
+            // Omnidirectional spherical starburst
+            const u = Math.random() * 2 - 1;
+            const phi = Math.random() * Math.PI * 2;
+            const sqrt1 = Math.sqrt(1 - u * u);
+            const spd = 2.4 + Math.random() * 4.2;
+            velocities[i3] = sqrt1 * Math.cos(phi) * spd;
+            velocities[i3 + 1] = sqrt1 * Math.sin(phi) * spd;
+            velocities[i3 + 2] = u * spd;
+          }
+        } else {
+          // Standard Spawn Burst
+          positions[i3] = origin.x + (Math.random() - 0.5) * 0.25;
+          positions[i3 + 1] = origin.y + (Math.random() - 0.5) * 0.25;
+          positions[i3 + 2] = origin.z + (Math.random() - 0.5) * 0.25;
+
+          const u = Math.random() * 2 - 1;
+          const phi = Math.random() * Math.PI * 2;
+          const sqrt1 = Math.sqrt(1 - u * u);
+          const spd = 0.9 + Math.random() * 2.4;
+          velocities[i3] = sqrt1 * Math.cos(phi) * spd;
+          velocities[i3 + 1] = sqrt1 * Math.sin(phi) * spd + 0.55;
+          velocities[i3 + 2] = u * spd;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colorArr, 3));
+
+      const mat = new THREE.PointsMaterial({
+        size,
+        color: new THREE.Color(1.45, 1.45, 1.45),
+        map: particleTexture,
+        vertexColors: true,
+        transparent: true,
+        opacity: 1,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+        toneMapped: false,
+      });
+
+      const points = new THREE.Points(geo, mat);
+      points.frustumCulled = false;
+      scene.add(points);
+
+      activeParticleSystems.push({
+        points,
+        geo,
+        mat,
+        positions,
+        velocities,
+        phases,
+        mode,
+        origin: origin.clone(),
+        age: 0,
+        lifetime,
+        baseSize: size,
+      });
+    }
+
+    // Continuous subtle ambient aura motes orbiting the active summoned object
+    const AURA_COUNT = 80;
+    const auraGeo = new THREE.BufferGeometry();
+    const auraPositions = new Float32Array(AURA_COUNT * 3);
+    const auraColors = new Float32Array(AURA_COUNT * 3);
+    const auraSeeds = new Float32Array(AURA_COUNT * 3);
+    for (let i = 0; i < AURA_COUNT; i++) {
+      auraSeeds[i * 3] = Math.random() * Math.PI * 2; // angle
+      auraSeeds[i * 3 + 1] = 0.45 + Math.random() * 0.75; // radius
+      auraSeeds[i * 3 + 2] = (Math.random() - 0.5) * 1.4; // y offset
+      auraColors[i * 3] = 0.2;
+      auraColors[i * 3 + 1] = 0.85;
+      auraColors[i * 3 + 2] = 0.95;
+    }
+    auraGeo.setAttribute('position', new THREE.BufferAttribute(auraPositions, 3));
+    auraGeo.setAttribute('color', new THREE.BufferAttribute(auraColors, 3));
+    const auraMat = new THREE.PointsMaterial({
+      size: 0.085,
+      color: new THREE.Color(1.38, 1.38, 1.38),
+      map: particleTexture,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const auraPoints = new THREE.Points(auraGeo, auraMat);
+    auraPoints.visible = false;
+    auraPoints.frustumCulled = false;
+    scene.add(auraPoints);
+
+    function setAuraPalette(palette) {
+      for (let i = 0; i < AURA_COUNT; i++) {
+        _tmpColor.setHex(palette[i % palette.length]);
+        auraColors[i * 3] = _tmpColor.r;
+        auraColors[i * 3 + 1] = _tmpColor.g;
+        auraColors[i * 3 + 2] = _tmpColor.b;
+      }
+      auraGeo.attributes.color.needsUpdate = true;
+    }
+
+    function updateParticleSystems(dt, elapsed) {
+      for (let s = activeParticleSystems.length - 1; s >= 0; s--) {
+        const sys = activeParticleSystems[s];
+        sys.age += dt;
+        const t = sys.age / sys.lifetime;
+
+        if (t >= 1) {
+          scene.remove(sys.points);
+          sys.geo.dispose();
+          sys.mat.dispose();
+          activeParticleSystems.splice(s, 1);
+          continue;
+        }
+
+        const pos = sys.positions;
+        const vel = sys.velocities;
+        const count = pos.length / 3;
+
+        if (sys.mode === 'VORTEX') {
+          const swirlStrength = 4.6 + t * 5.0;
+          for (let i = 0; i < count; i++) {
+            const i3 = i * 3;
+            const dx = pos[i3] - sys.origin.x;
+            const dz = pos[i3 + 2] - sys.origin.z;
+            // Helical swirl tangent around vertical axis + outward spiral
+            const tx = -dz * swirlStrength;
+            const tz = dx * swirlStrength;
+            pos[i3] += (vel[i3] + tx + dx * 0.9) * dt;
+            pos[i3 + 1] += vel[i3 + 1] * dt;
+            pos[i3 + 2] += (vel[i3 + 2] + tz + dz * 0.9) * dt;
+            vel[i3 + 1] += 0.55 * dt; // buoyant upward acceleration
+          }
+          sys.mat.opacity = Math.pow(1 - t, 1.35);
+          sys.mat.size = sys.baseSize * (1 - t * 0.45);
+        } else if (sys.mode === 'SHOCKWAVE') {
+          const drag = Math.exp(-2.3 * dt);
+          for (let i = 0; i < count; i++) {
+            const i3 = i * 3;
+            pos[i3] += vel[i3] * dt;
+            pos[i3 + 1] += vel[i3 + 1] * dt;
+            pos[i3 + 2] += vel[i3 + 2] * dt;
+            vel[i3] *= drag;
+            vel[i3 + 1] *= drag;
+            vel[i3 + 2] *= drag;
+          }
+          sys.mat.opacity = Math.pow(1 - t, 1.5);
+          sys.mat.size = sys.baseSize * (1 + t * 0.6);
+        } else {
+          // Spawn Burst with floaty lift & drag
+          const drag = Math.exp(-2.1 * dt);
+          for (let i = 0; i < count; i++) {
+            const i3 = i * 3;
+            pos[i3] += vel[i3] * dt;
+            pos[i3 + 1] += vel[i3 + 1] * dt;
+            pos[i3 + 2] += vel[i3 + 2] * dt;
+            vel[i3] *= drag;
+            vel[i3 + 1] = vel[i3 + 1] * drag + 0.35 * dt;
+            vel[i3 + 2] *= drag;
+          }
+          sys.mat.opacity = 1 - t * t;
+          sys.mat.size = sys.baseSize * (1 - t * 0.55);
+        }
+
+        sys.geo.attributes.position.needsUpdate = true;
+      }
+
+      // Update ambient aura motes around active object
+      if (state.activeModel && state.activeModel.group.visible) {
+        auraPoints.visible = true;
+        const center = summonRig.position;
+        const scaleFactor = Math.max(0.45, summonRig.scale.x);
+        for (let i = 0; i < AURA_COUNT; i++) {
+          const i3 = i * 3;
+          const ang = auraSeeds[i3] + elapsed * (0.7 + (i % 5) * 0.14);
+          const rad = auraSeeds[i3 + 1] * scaleFactor;
+          const yOff = ((auraSeeds[i3 + 2] + elapsed * 0.25 + 1.4) % 1.4) - 0.7;
+          auraPositions[i3] = center.x + Math.cos(ang) * rad;
+          auraPositions[i3 + 1] = center.y + yOff * scaleFactor;
+          auraPositions[i3 + 2] = center.z + Math.sin(ang) * rad;
+        }
+        auraGeo.attributes.position.needsUpdate = true;
+      } else {
+        auraPoints.visible = false;
+      }
+    }
+
+    /* =========================================================================
+       7. APPLICATION STATE & SUMMONING CONTROLLER
+       ========================================================================= */
+    const HOLD_DURATION = 0.4; // 0.40 seconds steady hold debounce
+
+    // Parent transform rig cleanly composes hand-tracking anchor/tilt + manual HUD sliders
+    const summonRig = new THREE.Group();
+    scene.add(summonRig);
+
+    const state = {
+      cameraActive: false,
+      sandboxMode: false,
+      showGuides: true,
+      handLandmarker: null,
+      lastVideoTime: -1,
+
+      // Hand & Anchor Tracking (smoothed via damp/lerp)
+      handDetected: false,
+      handsCount: 0,
+      latestLandmarks: [],
+      targetAnchor: new THREE.Vector3(0, 0, 0),
+      currentAnchor: new THREE.Vector3(0, 0, 0),
+      targetBoxSize: new THREE.Vector3(1.85, 1.85, 1.4),
+      currentBoxSize: new THREE.Vector3(1.85, 1.85, 1.4),
+      targetTilt: new THREE.Euler(0, 0, 0),
+      currentTilt: new THREE.Euler(0, 0, 0),
+
+      // Manual On-Screen Transform & Bloom Slider Offsets (smoothed via damp)
+      manualTargetScale: 1.0,
+      manualCurrentScale: 1.0,
+      manualTargetRot: new THREE.Euler(0, 0, 0),
+      manualCurrentRot: new THREE.Euler(0, 0, 0),
+      bloomEnabled: !isSoftwareGl,
+      bloomTargetStrength: DEFAULT_BLOOM_STRENGTH,
+      bloomCurrentStrength: DEFAULT_BLOOM_STRENGTH,
+
+      // Debounced Gesture Classifier State
+      rawGesture: 'NONE',
+      candidateGesture: 'NONE',
+      holdTimer: 0,
+      gestureTriggered: false,
+      releaseGraceTimer: 0,
+      lastTriggeredCard: null,
+      triggerFlashTimer: 0,
+
+      // Summoning State Machine
+      fistToggleState: 0, // 0 -> Dragon (1st fist), 1 -> Tree (2nd fist)
+      activeModel: null, // { group, type, label, accentHex, palette, update, age }
+      bannerTimeout: null,
+    };
+
+    const GESTURE_LABELS = {
+      NONE: 'Scanning',
+      POINT: 'Pointing Finger (Flower)',
+      FIST: 'Single Fist (Dragon / Tree)',
+      L_GESTURE: 'L-Gesture (Butterfly)',
+      OPEN_PALM: 'Open Palm (Dissolve)',
+      BOTH_FISTS: 'Both Fists (Clear Scene)',
+      PEACE: 'Peace Sign (Gyro Rings)',
+      THUMBS_UP: 'Thumbs Up (Light Orbs)',
+      THUMBS_DOWN: 'Thumbs Down (Gravity Well)',
+      OK_SIGN: 'OK Sign (Rune Portal)',
+      METAL: 'Metal Horns (Tesla Coil)',
+      ILY: 'ILY Sign (Prism Heart)',
+      SHAKA: 'Shaka Sign (Wave Spiral)',
+      THREE_FINGERS: 'Three Fingers (Crystal Spire)',
+      FOUR_FINGERS: 'Four Fingers (DNA Helix)',
+      VULCAN: 'Vulcan Salute (Solar Orrery)',
+    };
+
+    function showBanner(text) {
+      summonBanner.textContent = text;
+      summonBanner.classList.add('visible');
+      if (state.bannerTimeout) clearTimeout(state.bannerTimeout);
+      state.bannerTimeout = setTimeout(() => {
+        summonBanner.classList.remove('visible');
+      }, 1700);
+    }
+
+    function updateFistToggleHUD() {
+      fistNextLabel.textContent = state.fistToggleState === 0 ? 'Next: Dragon' : 'Next: Tree';
+    }
+
+    function removeActiveModel() {
+      if (!state.activeModel) return;
+      summonRig.remove(state.activeModel.group);
+      disposeObjectHierarchy(state.activeModel.group);
+      state.activeModel = null;
+      shadowCatcher.visible = false;
+      objectDisplay.textContent = 'None';
+      objectDisplay.className = 'telemetry-val';
+    }
+
+    function summonModel(kind) {
+      // Clear previous object cleanly with a subtle particle scatter
+      if (state.activeModel) {
+        spawnParticleBurst({
+          origin: summonRig.position,
+          count: 140,
+          colors: state.activeModel.palette,
+          mode: 'BURST',
+          size: 0.11,
+          lifetime: 0.85,
+        });
+        removeActiveModel();
+      }
+
+      const factories = {
+        FLOWER: createFlowerCluster,
+        DRAGON: createDragon,
+        BUTTERFLY: createButterfly,
+        TREE: createFractalTree,
+        GYRO_RINGS: createGyroRings,
+        LIGHT_ORBS: createLightOrbs,
+        GRAVITY_WELL: createGravityWell,
+        RUNE_PORTAL: createRunePortal,
+        TESLA_COIL: createTeslaCoil,
+        PRISM_HEART: createPrismHeart,
+        WAVE_SPIRAL: createWaveSpiral,
+        CRYSTAL_SPIRE: createCrystalSpire,
+        DNA_HELIX: createDNAHelix,
+        SOLAR_ORRERY: createSolarOrrery,
+      };
+      const factory = factories[kind];
+      const modelObj = factory ? factory() : null;
+      if (!modelObj) return;
+
+      modelObj.age = 0;
+      summonRig.position.copy(state.currentAnchor);
+      summonRig.scale.setScalar(0.01);
+      summonRig.add(modelObj.group);
+
+      state.activeModel = modelObj;
+      accentPointLight.color.setHex(modelObj.accentHex);
+      setAuraPalette(modelObj.palette);
+      shadowCatcher.visible = !isSoftwareGl;
+
+      objectDisplay.textContent = modelObj.label;
+      objectDisplay.className = 'telemetry-val accent-gold';
+
+      // Multi-colored celebratory 3D spawn burst
+      spawnParticleBurst({
+        origin: state.currentAnchor,
+        count: 340,
+        colors: modelObj.palette,
+        mode: 'BURST',
+        size: 0.145,
+        lifetime: 1.55,
+      });
+
+      showBanner(`Summoned: ${modelObj.label}`);
+    }
+
+    function dissolveActiveModel() {
+      if (!state.activeModel) {
+        // Still release a delicate ethereal swirl burst even if empty
+        spawnParticleBurst({
+          origin: state.currentAnchor,
+          count: 200,
+          colors: [0x22d3ee, 0x818cf8, 0xfef08a],
+          mode: 'VORTEX',
+          size: 0.13,
+          lifetime: 1.4,
+        });
+        showBanner('Ethereal Vortex');
+        return;
+      }
+
+      const dissolving = state.activeModel;
+      spawnParticleBurst({
+        origin: summonRig.position,
+        count: 1100,
+        colors: [...dissolving.palette, 0x22d3ee, 0xffffff],
+        mode: 'VORTEX',
+        sampleRoot: dissolving.group,
+        size: 0.135,
+        lifetime: 2.1,
+      });
+
+      removeActiveModel();
+      objectDisplay.textContent = 'Dissolved into Particles';
+      showBanner('Dissolved into Vortex Particles');
+    }
+
+    function resetManualTransform() {
+      state.manualTargetScale = 1.0;
+      state.manualTargetRot.set(0, 0, 0);
+      state.bloomTargetStrength = DEFAULT_BLOOM_STRENGTH;
+      sliderScale.value = '1.00';
+      sliderRotX.value = '0';
+      sliderRotY.value = '0';
+      sliderRotZ.value = '0';
+      sliderBloom.value = DEFAULT_BLOOM_STRENGTH.toFixed(2);
+      valScale.textContent = '1.00x';
+      valRotX.textContent = '0°';
+      valRotY.textContent = '0°';
+      valRotZ.textContent = '0°';
+      valBloom.textContent = DEFAULT_BLOOM_STRENGTH.toFixed(2);
+    }
+
+    function clearEntireScene() {
+      const origin = state.activeModel ? summonRig.position.clone() : state.currentAnchor.clone();
+      removeActiveModel();
+      resetManualTransform();
+
+      // Reset Fist Toggle state back to Dragon (1st state)
+      state.fistToggleState = 0;
+      updateFistToggleHUD();
+
+      // Dramatic expanding shockwave burst
+      spawnParticleBurst({
+        origin,
+        count: 900,
+        colors: [0x22d3ee, 0xf59e0b, 0xffffff, 0x38bdf8],
+        mode: 'SHOCKWAVE',
+        size: 0.17,
+        lifetime: 1.45,
+      });
+
+      showBanner('Scene Cleared — Spawn State Reset');
+    }
+
+    function executeGestureAction(gesture) {
+      state.lastTriggeredCard = gesture;
+      state.triggerFlashTimer = 0.55;
+
+      switch (gesture) {
+        case 'POINT':
+          summonModel('FLOWER');
+          break;
+        case 'FIST':
+          if (state.fistToggleState === 0) {
+            summonModel('DRAGON');
+            state.fistToggleState = 1;
+          } else {
+            summonModel('TREE');
+            state.fistToggleState = 0;
+          }
+          updateFistToggleHUD();
+          break;
+        case 'L_GESTURE':
+          summonModel('BUTTERFLY');
+          break;
+        case 'OPEN_PALM':
+          dissolveActiveModel();
+          break;
+        case 'BOTH_FISTS':
+          clearEntireScene();
+          break;
+        case 'PEACE':
+          summonModel('GYRO_RINGS');
+          break;
+        case 'THUMBS_UP':
+          summonModel('LIGHT_ORBS');
+          break;
+        case 'THUMBS_DOWN':
+          summonModel('GRAVITY_WELL');
+          break;
+        case 'OK_SIGN':
+          summonModel('RUNE_PORTAL');
+          break;
+        case 'METAL':
+          summonModel('TESLA_COIL');
+          break;
+        case 'ILY':
+          summonModel('PRISM_HEART');
+          break;
+        case 'SHAKA':
+          summonModel('WAVE_SPIRAL');
+          break;
+        case 'THREE_FINGERS':
+          summonModel('CRYSTAL_SPIRE');
+          break;
+        case 'FOUR_FINGERS':
+          summonModel('DNA_HELIX');
+          break;
+        case 'VULCAN':
+          summonModel('SOLAR_ORRERY');
+          break;
+        default:
+          break;
+      }
+    }
+
+    /* =========================================================================
+       8. HAND LANDMARK GEOMETRY & GESTURE CLASSIFIER (15 DISTINCT SIGNS)
+       ========================================================================= */
+    function dist2D(a, b) {
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      return Math.hypot(dx, dy);
+    }
+
+    function dist3D(a, b) {
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const dz = (a.z || 0) - (b.z || 0);
+      return Math.hypot(dx, dy, dz);
+    }
+
+    function analyzeSingleHand(lm) {
+      const wrist = lm[0];
+      const palmSize = Math.max(0.05, dist2D(wrist, lm[9]));
+      const palmCenter = {
+        x: (lm[0].x + lm[5].x + lm[9].x + lm[13].x + lm[17].x) / 5,
+        y: (lm[0].y + lm[5].y + lm[9].y + lm[13].y + lm[17].y) / 5,
+      };
+
+      function isFingerExtended(mcpIdx, pipIdx, dipIdx, tipIdx) {
+        const dTipWrist = dist2D(lm[tipIdx], wrist);
+        const dPipWrist = dist2D(lm[pipIdx], wrist);
+        const dTipMcp = dist2D(lm[tipIdx], lm[mcpIdx]);
+        return dTipWrist > dPipWrist * 1.14 && dTipMcp > palmSize * 0.48;
+      }
+
+      function isFingerCurled(mcpIdx, pipIdx, tipIdx) {
+        const dTipWrist = dist2D(lm[tipIdx], wrist);
+        const dPipWrist = dist2D(lm[pipIdx], wrist);
+        const dTipPalm = dist2D(lm[tipIdx], palmCenter);
+        return dTipWrist < dPipWrist * 1.1 || dTipPalm < palmSize * 0.72;
+      }
+
+      const indexExt = isFingerExtended(5, 6, 7, 8);
+      const middleExt = isFingerExtended(9, 10, 11, 12);
+      const ringExt = isFingerExtended(13, 14, 15, 16);
+      const pinkyExt = isFingerExtended(17, 18, 19, 20);
+
+      const indexCurled = isFingerCurled(5, 6, 8);
+      const middleCurled = isFingerCurled(9, 10, 12);
+      const ringCurled = isFingerCurled(13, 14, 16);
+      const pinkyCurled = isFingerCurled(17, 18, 20);
+
+      // Thumb extension & vertical orientation (Up vs Down)
+      const dThumbTipPinky = dist2D(lm[4], lm[17]);
+      const dThumbIpPinky = dist2D(lm[3], lm[17]);
+      const dThumbTipIndexMcp = dist2D(lm[4], lm[5]);
+      const dThumbTipMcp = dist2D(lm[4], lm[2]);
+      const thumbExt =
+        dThumbTipPinky > dThumbIpPinky * 1.1 &&
+        dThumbTipIndexMcp > palmSize * 0.5 &&
+        dThumbTipMcp > palmSize * 0.42;
+      const thumbCurled = !thumbExt || dThumbTipIndexMcp < palmSize * 0.58;
+
+      // Angle between Thumb vector (4 - 2) and Index vector (8 - 5) for "L" Gesture
+      const tVx = lm[4].x - lm[2].x;
+      const tVy = lm[4].y - lm[2].y;
+      const iVx = lm[8].x - lm[5].x;
+      const iVy = lm[8].y - lm[5].y;
+      const tLen = Math.hypot(tVx, tVy) || 1;
+      const iLen = Math.hypot(iVx, iVy) || 1;
+      const cosAngle = THREE.MathUtils.clamp((tVx * iVx + tVy * iVy) / (tLen * iLen), -1, 1);
+      const thumbIndexDeg = THREE.MathUtils.radToDeg(Math.acos(cosAngle));
+
+      // Pinch distance (thumb tip 4 to index tip 8) for OK sign
+      const thumbIndexPinch = dist2D(lm[4], lm[8]) < palmSize * 0.38;
+
+      // Inter-finger gap checks for Peace V-spread & Vulcan split
+      const dIndexMiddle = dist2D(lm[8], lm[12]);
+      const dMiddleRing = dist2D(lm[12], lm[16]);
+      const dRingPinky = dist2D(lm[16], lm[20]);
+
+      const isOK =
+        thumbIndexPinch &&
+        middleExt &&
+        ringExt &&
+        pinkyExt;
+
+      const allFiveExt = thumbExt && indexExt && middleExt && ringExt && pinkyExt && !thumbIndexPinch;
+
+      const isVulcan =
+        allFiveExt &&
+        dMiddleRing > palmSize * 0.42 &&
+        dIndexMiddle < dMiddleRing * 0.72 &&
+        dRingPinky < dMiddleRing * 0.78;
+
+      const isOpenPalm = allFiveExt && !isVulcan;
+
+      const isFourFingers =
+        !thumbExt &&
+        indexExt &&
+        middleExt &&
+        ringExt &&
+        pinkyExt;
+
+      const isILY =
+        thumbExt &&
+        indexExt &&
+        middleCurled &&
+        ringCurled &&
+        pinkyExt;
+
+      const isThreeFingers =
+        !thumbExt &&
+        !thumbIndexPinch &&
+        indexExt &&
+        middleExt &&
+        ringExt &&
+        pinkyCurled;
+
+      const isMetal =
+        !thumbExt &&
+        indexExt &&
+        middleCurled &&
+        ringCurled &&
+        pinkyExt;
+
+      const isShaka =
+        thumbExt &&
+        indexCurled &&
+        middleCurled &&
+        ringCurled &&
+        pinkyExt;
+
+      const isPeace =
+        !thumbExt &&
+        indexExt &&
+        middleExt &&
+        ringCurled &&
+        pinkyCurled &&
+        dIndexMiddle > palmSize * 0.22;
+
+      const isLGesture =
+        thumbExt &&
+        indexExt &&
+        middleCurled &&
+        ringCurled &&
+        pinkyCurled &&
+        !thumbIndexPinch &&
+        thumbIndexDeg >= 48 &&
+        thumbIndexDeg <= 132;
+
+      const isPoint =
+        indexExt &&
+        middleCurled &&
+        ringCurled &&
+        pinkyCurled &&
+        !isLGesture &&
+        !isMetal &&
+        !isILY;
+
+      const allFourCurled = indexCurled && middleCurled && ringCurled && pinkyCurled;
+      const thumbUpDelta = lm[2].y - lm[4].y; // positive when tip is higher on screen (smaller y)
+      const isThumbsUp =
+        allFourCurled &&
+        thumbExt &&
+        thumbUpDelta > palmSize * 0.22 &&
+        lm[4].y < lm[5].y - palmSize * 0.08;
+
+      const isThumbsDown =
+        allFourCurled &&
+        thumbExt &&
+        -thumbUpDelta > palmSize * 0.22 &&
+        lm[4].y > lm[17].y + palmSize * 0.06;
+
+      const isFist = allFourCurled && thumbCurled && !isThumbsUp && !isThumbsDown;
+
+      return {
+        isFist,
+        isOK,
+        isVulcan,
+        isOpenPalm,
+        isFourFingers,
+        isILY,
+        isThreeFingers,
+        isMetal,
+        isShaka,
+        isPeace,
+        isLGesture,
+        isPoint,
+        isThumbsUp,
+        isThumbsDown,
+        palmSize,
+      };
+    }
+
+    function pickSingleHandGesture(h) {
+      if (h.isOK) return 'OK_SIGN';
+      if (h.isVulcan) return 'VULCAN';
+      if (h.isOpenPalm) return 'OPEN_PALM';
+      if (h.isFourFingers) return 'FOUR_FINGERS';
+      if (h.isILY) return 'ILY';
+      if (h.isThreeFingers) return 'THREE_FINGERS';
+      if (h.isMetal) return 'METAL';
+      if (h.isShaka) return 'SHAKA';
+      if (h.isPeace) return 'PEACE';
+      if (h.isLGesture) return 'L_GESTURE';
+      if (h.isPoint) return 'POINT';
+      if (h.isThumbsUp) return 'THUMBS_UP';
+      if (h.isThumbsDown) return 'THUMBS_DOWN';
+      if (h.isFist) return 'FIST';
+      return 'NONE';
+    }
+
+    function classifyHands(landmarksList) {
+      if (!landmarksList || landmarksList.length === 0) return 'NONE';
+
+      const analyses = landmarksList.map(analyzeSingleHand);
+
+      // Priority 1: Both Fists Closed Simultaneously (2 hands detected)
+      if (analyses.length >= 2 && analyses[0].isFist && analyses[1].isFist) {
+        return 'BOTH_FISTS';
+      }
+
+      const primary = pickSingleHandGesture(analyses[0]);
+      if (primary !== 'NONE') return primary;
+
+      if (analyses.length >= 2) {
+        return pickSingleHandGesture(analyses[1]);
+      }
+
+      return 'NONE';
+    }
+
+    // Convert normalized mirrored video coordinates (0..1) into Three.js world coordinates at Z=0
+    function screenNormToWorld(nx, ny, outVec) {
+      const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+      const dist = camera.position.z;
+      const worldH = 2 * Math.tan(vFovRad / 2) * dist;
+      const worldW = worldH * camera.aspect;
+      outVec.set((nx - 0.5) * worldW, (0.5 - ny) * worldH, 0);
+      return outVec;
+    }
+
+    // Map normalized video landmark (0..1) to full-screen object-fit:cover screen coordinates (0..1)
+    function videoNormToViewportNorm(vx, vy) {
+      const vw = videoEl.videoWidth || 1280;
+      const vh = videoEl.videoHeight || 720;
+      const cw = window.innerWidth;
+      const ch = window.innerHeight;
+      const videoAspect = vw / vh;
+      const viewAspect = cw / ch;
+
+      let sx = 1 - vx; // mirrored horizontally to match scaleX(-1) video
+      let sy = vy;
+
+      if (viewAspect > videoAspect) {
+        // Video height is cropped top/bottom
+        const scale = viewAspect / videoAspect;
+        sy = (sy - 0.5) * scale + 0.5;
+      } else {
+        // Video width is cropped left/right
+        const scale = videoAspect / viewAspect;
+        sx = (sx - 0.5) * scale + 0.5;
+      }
+      return { x: sx, y: sy };
+    }
+
+    function computeHandSpatialBox(lm) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < lm.length; i++) {
+        const pt = videoNormToViewportNorm(lm[i].x, lm[i].y);
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.y < minY) minY = pt.y;
+        if (pt.y > maxY) maxY = pt.y;
+      }
+
+      // Add sleek AR framing margin around hand landmarks
+      const padX = (maxX - minX) * 0.22 + 0.025;
+      const padY = (maxY - minY) * 0.22 + 0.03;
+      minX -= padX;
+      maxX += padX;
+      minY -= padY;
+      maxY += padY;
+
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+
+      const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+      const worldH = 2 * Math.tan(vFovRad / 2) * camera.position.z;
+      const worldW = worldH * camera.aspect;
+
+      const boxW = THREE.MathUtils.clamp((maxX - minX) * worldW, 1.35, 3.4);
+      const boxH = THREE.MathUtils.clamp((maxY - minY) * worldH, 1.35, 3.4);
+      const boxD = Math.min(boxW, boxH) * 0.82;
+
+      // Subtle hand orientation tilt from wrist(0) -> middle_mcp(9) and index_mcp(5) -> pinky_mcp(17)
+      const wristPt = videoNormToViewportNorm(lm[0].x, lm[0].y);
+      const midPt = videoNormToViewportNorm(lm[9].x, lm[9].y);
+      const roll = Math.atan2(midPt.x - wristPt.x, wristPt.y - midPt.y);
+      const pitch = THREE.MathUtils.clamp(((lm[9].z || 0) - (lm[0].z || 0)) * 3.5, -0.45, 0.45);
+      const yaw = THREE.MathUtils.clamp(((lm[5].z || 0) - (lm[17].z || 0)) * 3.2, -0.55, 0.55);
+
+      return {
+        cx,
+        cy,
+        minX,
+        maxX,
+        minY,
+        maxY,
+        boxW,
+        boxH,
+        boxD,
+        tiltX: pitch,
+        tiltY: yaw,
+        tiltZ: THREE.MathUtils.clamp(-roll * 0.45, -0.65, 0.65),
+      };
+    }
+
+    /* =========================================================================
+       9. 2D HAND SKELETON & AR RETICLE OVERLAY RENDERER
+       ========================================================================= */
+    const HAND_CONNECTIONS = [
+      [0, 1], [1, 2], [2, 3], [3, 4],
+      [0, 5], [5, 6], [6, 7], [7, 8],
+      [5, 9], [9, 10], [10, 11], [11, 12],
+      [9, 13], [13, 14], [14, 15], [15, 16],
+      [13, 17], [17, 18], [18, 19], [19, 20],
+      [0, 17],
+    ];
+
+    function draw2DOverlay(landmarksList, holdProgress) {
+      const w = overlayCanvas.width;
+      const h = overlayCanvas.height;
+      overlayCtx.clearRect(0, 0, w, h);
+
+      if (!state.showGuides) return;
+
+      const dpr = overlayCanvas.width / Math.max(1, window.innerWidth);
+
+      if (landmarksList && landmarksList.length > 0) {
+        for (let hi = 0; hi < landmarksList.length; hi++) {
+          const lm = landmarksList[hi];
+          const pts = lm.map((p) => {
+            const vp = videoNormToViewportNorm(p.x, p.y);
+            return { x: vp.x * w, y: vp.y * h };
+          });
+
+          // Subtle glowing cyan skeleton connections
+          overlayCtx.save();
+          overlayCtx.strokeStyle = holdProgress > 0.05 ? 'rgba(245, 158, 11, 0.72)' : 'rgba(34, 211, 238, 0.62)';
+          overlayCtx.lineWidth = 2.0 * dpr;
+          overlayCtx.lineCap = 'round';
+          overlayCtx.beginPath();
+          for (let c = 0; c < HAND_CONNECTIONS.length; c++) {
+            const [a, b] = HAND_CONNECTIONS[c];
+            overlayCtx.moveTo(pts[a].x, pts[a].y);
+            overlayCtx.lineTo(pts[b].x, pts[b].y);
+          }
+          overlayCtx.stroke();
+
+          // Landmark joints & fingertip highlight rings
+          for (let i = 0; i < pts.length; i++) {
+            const isTip = i === 4 || i === 8 || i === 12 || i === 16 || i === 20;
+            overlayCtx.beginPath();
+            overlayCtx.arc(pts[i].x, pts[i].y, (isTip ? 4.5 : 2.6) * dpr, 0, Math.PI * 2);
+            overlayCtx.fillStyle = isTip ? '#fbbf24' : '#67e8f9';
+            overlayCtx.fill();
+          }
+
+          // Hold charge radial arc centered on primary hand palm
+          if (hi === 0 && holdProgress > 0.02 && state.candidateGesture !== 'NONE') {
+            const palm = pts[9];
+            const radius = 34 * dpr;
+            overlayCtx.beginPath();
+            overlayCtx.arc(palm.x, palm.y, radius, -Math.PI / 2, -Math.PI / 2 + holdProgress * Math.PI * 2);
+            overlayCtx.strokeStyle = holdProgress >= 0.99 ? '#fbbf24' : '#22d3ee';
+            overlayCtx.lineWidth = 3.2 * dpr;
+            overlayCtx.stroke();
+          }
+          overlayCtx.restore();
+        }
+      }
+    }
+
+    /* =========================================================================
+       10. DEBOUNCED GESTURE UPDATE & HUD SYNCHRONIZATION
+       ========================================================================= */
+    function updateGestureStateMachine(rawGesture, dt) {
+      state.rawGesture = rawGesture;
+
+      if (rawGesture !== 'NONE') {
+        state.releaseGraceTimer = 0;
+        if (rawGesture === state.candidateGesture) {
+          if (!state.gestureTriggered) {
+            state.holdTimer = Math.min(HOLD_DURATION, state.holdTimer + dt);
+            if (state.holdTimer >= HOLD_DURATION) {
+              state.gestureTriggered = true;
+              executeGestureAction(rawGesture);
+            }
+          }
+        } else {
+          state.candidateGesture = rawGesture;
+          state.holdTimer = 0;
+          state.gestureTriggered = false;
+        }
+      } else {
+        // Brief grace window prevents 1-frame landmark flicker from resetting a steady hold
+        state.releaseGraceTimer += dt;
+        if (state.releaseGraceTimer > 0.14) {
+          state.candidateGesture = 'NONE';
+          state.holdTimer = 0;
+          state.gestureTriggered = false;
+        }
+      }
+
+      if (state.triggerFlashTimer > 0) {
+        state.triggerFlashTimer = Math.max(0, state.triggerFlashTimer - dt);
+      }
+
+      const progress = state.candidateGesture !== 'NONE'
+        ? THREE.MathUtils.clamp(state.holdTimer / HOLD_DURATION, 0, 1)
+        : 0;
+
+      // Update Top-Left HUD telemetry
+      gestureDisplay.textContent = GESTURE_LABELS[state.candidateGesture] || 'Scanning';
+      gestureDisplay.className = state.gestureTriggered
+        ? 'telemetry-val accent-gold'
+        : 'telemetry-val accent-cyan';
+      holdBar.style.width = `${Math.round(progress * 100)}%`;
+
+      // Auto-focus matching gesture tab when a new hand sign is detected live
+      if (state.candidateGesture !== 'NONE') {
+        const matched = gestureCards.get(state.candidateGesture);
+        if (matched && activeDockTab !== 'all' && activeDockTab !== matched.group) {
+          setActiveDockTab(matched.group);
+        }
+      }
+
+      // Update Bottom Gesture Cards highlight & progress strip
+      gestureCards.forEach(({ el, progress: progEl }, key) => {
+        const isCurrent = state.candidateGesture === key;
+        const isTriggeredFlash = state.lastTriggeredCard === key && state.triggerFlashTimer > 0;
+        el.classList.toggle('detected', isCurrent && !isTriggeredFlash);
+        el.classList.toggle('triggered', isTriggeredFlash || (isCurrent && state.gestureTriggered));
+        progEl.style.width = isCurrent ? `${Math.round(progress * 100)}%` : '0%';
+      });
+
+      return progress;
+    }
+
+    /* =========================================================================
+       11. MEDIAPIPE HANDLANDMARKER & WEBCAM INITIALIZATION
+       ========================================================================= */
+    async function initMediaPipe() {
+      if (state.handLandmarker) return state.handLandmarker;
+      modalStep.textContent = 'Loading MediaPipe HandLandmarker WASM...';
+
+      const vision = await FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm'
+      );
+
+      const baseOpts = {
+        modelAssetPath:
+          'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+        delegate: isSoftwareGl ? 'CPU' : 'GPU',
+      };
+
+      try {
+        state.handLandmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: baseOpts,
+          runningMode: 'VIDEO',
+          numHands: 2,
+          minHandDetectionConfidence: 0.55,
+          minHandPresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5,
+        });
+      } catch {
+        // Automatic fallback to CPU delegate if GPU WebGL delegate is unavailable
+        state.handLandmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: { ...baseOpts, delegate: 'CPU' },
+          runningMode: 'VIDEO',
+          numHands: 2,
+          minHandDetectionConfidence: 0.55,
+          minHandPresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5,
+        });
+      }
+
+      return state.handLandmarker;
+    }
+
+    async function startWebcamAndAR() {
+      statusModal.classList.remove('hidden');
+      modalSpinner.style.display = 'block';
+      modalActions.classList.remove('visible');
+      modalTitle.textContent = 'Initializing Hand-Tracking AR';
+      modalDesc.textContent = 'Allow webcam access when prompted to summon real-time 3D constructs directly in your hand.';
+
+      try {
+        await initMediaPipe();
+      } catch (err) {
+        console.error('MediaPipe load error:', err);
+        showCameraFallbackUI(
+          'Vision Engine Offline',
+          'Could not load the MediaPipe CDN runtime. You can still explore all 3D procedural summons and particles in Mouse Sandbox Mode.'
+        );
+        return;
+      }
+
+      modalStep.textContent = 'Requesting Webcam Permission...';
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showCameraFallbackUI(
+          'Webcam Unavailable',
+          'This browser environment does not expose a camera stream. Switch to Mouse Sandbox Mode to steer and summon 3D objects directly.'
+        );
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 60, min: 24 },
+          },
+          audio: false,
+        });
+
+        videoEl.srcObject = stream;
+        await videoEl.play();
+        videoEl.classList.add('active');
+        state.cameraActive = true;
+        state.sandboxMode = false;
+        cameraRetryBtn.style.display = 'none';
+        sandboxHint.classList.remove('visible');
+        statusModal.classList.add('hidden');
+        showBanner('AR Hand Tracking Ready — Hold Any Gesture');
+      } catch (err) {
+        console.warn('Camera permission / access error:', err);
+        const denied = err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError');
+        showCameraFallbackUI(
+          denied ? 'Camera Permission Required' : 'No Webcam Detected',
+          denied
+            ? 'Camera access was declined. Enable camera permissions in your browser to use live hand gestures, or try Mouse Sandbox Mode.'
+            : 'No active webcam was found on this device. Retry camera access or enter Mouse Sandbox Mode to test every 3D construct.'
+        );
+      }
+    }
+
+    function showCameraFallbackUI(title, description) {
+      modalSpinner.style.display = 'none';
+      modalTitle.textContent = title;
+      modalStep.textContent = 'Camera standby';
+      modalDesc.textContent = description;
+      modalActions.classList.add('visible');
+    }
+
+    function enableSandboxMode() {
+      state.sandboxMode = true;
+      state.cameraActive = false;
+      statusModal.classList.add('hidden');
+      cameraRetryBtn.style.display = 'inline-flex';
+      sandboxHint.classList.add('visible');
+      handsDisplay.textContent = 'Mouse Anchor';
+      arBox.visible = state.showGuides;
+      showBanner('Mouse Sandbox Active — Click Any Gesture Below');
+    }
+
+    /* =========================================================================
+       12. UI EVENT LISTENERS & POINTER SANDBOX INTERACTION
+       ========================================================================= */
+    function syncBloomToggleUI() {
+      toggleBloomBtn.classList.toggle('active', state.bloomEnabled);
+      toggleBloomBtn.setAttribute('aria-pressed', String(state.bloomEnabled));
+      toggleBloomLabel.textContent = state.bloomEnabled ? 'Bloom On' : 'Bloom Off';
+    }
+    syncBloomToggleUI();
+
+    toggleBloomBtn.addEventListener('click', () => {
+      state.bloomEnabled = !state.bloomEnabled;
+      if (state.bloomEnabled && state.bloomTargetStrength < 0.05) {
+        state.bloomTargetStrength = DEFAULT_BLOOM_STRENGTH;
+        sliderBloom.value = DEFAULT_BLOOM_STRENGTH.toFixed(2);
+        valBloom.textContent = DEFAULT_BLOOM_STRENGTH.toFixed(2);
+      }
+      syncBloomToggleUI();
+    });
+
+    toggleGuidesBtn.addEventListener('click', () => {
+      state.showGuides = !state.showGuides;
+      toggleGuidesBtn.classList.toggle('active', state.showGuides);
+      toggleGuidesBtn.setAttribute('aria-pressed', String(state.showGuides));
+      toggleGuidesLabel.textContent = state.showGuides ? 'Hide AR Box' : 'Show AR Box';
+      if (!state.showGuides) {
+        arBox.visible = false;
+        overlayCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      }
+    });
+
+    resetSceneBtn.addEventListener('click', () => {
+      clearEntireScene();
+    });
+
+    cameraRetryBtn.addEventListener('click', () => {
+      startWebcamAndAR();
+    });
+
+    modalRetryBtn.addEventListener('click', () => {
+      startWebcamAndAR();
+    });
+
+    modalSandboxBtn.addEventListener('click', () => {
+      enableSandboxMode();
+    });
+
+    // Clicking any gesture card in the bottom cheat-sheet triggers that summon immediately
+    gestureCards.forEach(({ el }, gestureKey) => {
+      el.addEventListener('click', () => {
+        executeGestureAction(gestureKey);
+      });
+    });
+
+    // Manual Transform Bar Collapse Toggle & Slider Listeners
+    toggleTransformBtn.addEventListener('click', () => {
+      const isCollapsed = transformBar.classList.toggle('collapsed');
+      toggleTransformBtn.classList.toggle('active', !isCollapsed);
+      toggleTransformBtn.setAttribute('aria-expanded', String(!isCollapsed));
+    });
+
+    sliderScale.addEventListener('input', () => {
+      const val = parseFloat(sliderScale.value);
+      state.manualTargetScale = val;
+      valScale.textContent = `${val.toFixed(2)}x`;
+    });
+
+    sliderRotX.addEventListener('input', () => {
+      const deg = parseFloat(sliderRotX.value);
+      state.manualTargetRot.x = THREE.MathUtils.degToRad(deg);
+      valRotX.textContent = `${deg}°`;
+    });
+
+    sliderRotY.addEventListener('input', () => {
+      const deg = parseFloat(sliderRotY.value);
+      state.manualTargetRot.y = THREE.MathUtils.degToRad(deg);
+      valRotY.textContent = `${deg}°`;
+    });
+
+    sliderRotZ.addEventListener('input', () => {
+      const deg = parseFloat(sliderRotZ.value);
+      state.manualTargetRot.z = THREE.MathUtils.degToRad(deg);
+      valRotZ.textContent = `${deg}°`;
+    });
+
+    sliderBloom.addEventListener('input', () => {
+      const val = parseFloat(sliderBloom.value);
+      state.bloomTargetStrength = val;
+      valBloom.textContent = val.toFixed(2);
+      if (val > 0 && !state.bloomEnabled) {
+        state.bloomEnabled = true;
+        syncBloomToggleUI();
+      } else if (val === 0 && state.bloomEnabled) {
+        state.bloomEnabled = false;
+        syncBloomToggleUI();
+      }
+    });
+
+    resetTransformBtn.addEventListener('click', () => {
+      resetManualTransform();
+    });
+
+    // Pointer tracking for camera-less Mouse Sandbox mode (ignore HUD controls & sliders)
+    window.addEventListener('pointermove', (e) => {
+      if (!state.sandboxMode) return;
+      if (e.target && e.target.closest && e.target.closest('.hud-telemetry, .hud-actions, .dock-shell')) {
+        return;
+      }
+      const nx = e.clientX / Math.max(1, window.innerWidth);
+      const ny = e.clientY / Math.max(1, window.innerHeight);
+      screenNormToWorld(nx, ny, state.targetAnchor);
+      state.targetBoxSize.set(2.05, 2.05, 1.6);
+      state.targetTilt.set(
+        (ny - 0.5) * 0.55,
+        (nx - 0.5) * 0.75,
+        -(nx - 0.5) * 0.22
+      );
+    });
+
+    // Responsive Full-Screen Canvas Resizing
+    function handleResize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2);
+
+      camera.aspect = w / Math.max(1, h);
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(w, h);
+      composer.setPixelRatio(dpr);
+      composer.setSize(w, h);
+
+      overlayCanvas.width = Math.floor(w * dpr);
+      overlayCanvas.height = Math.floor(h * dpr);
+    }
+    window.addEventListener('resize', handleResize);
+    handleResize();
+
+    /* =========================================================================
+       13. MAIN 60 FPS RENDER & TRACKING LOOP (WITH SOFTWARE-WEBGL PACING)
+       ========================================================================= */
+    const clock = new THREE.Clock();
+    let frameCount = 0;
+    let fpsTimer = 0;
+    let rafId = 0;
+
+    function afterDraw(cb) {
+      const gl = renderer.getContext();
+      if (gl && typeof gl.fenceSync === 'function') {
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          const syncState = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+          if (syncState === gl.UNSIGNALED) {
+            rafId = window.setTimeout(poll, 5);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            rafId = window.setTimeout(cb, 80);
+          }
+        };
+        rafId = window.setTimeout(poll, 5);
+      } else {
+        rafId = window.setTimeout(cb, 80);
+      }
+    }
+
+    function animate() {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      // Live FPS Counter
+      frameCount++;
+      fpsTimer += dt;
+      if (fpsTimer >= 0.4) {
+        const fps = Math.round(frameCount / fpsTimer);
+        fpsDisplay.textContent = `${fps} FPS`;
+        frameCount = 0;
+        fpsTimer = 0;
+      }
+
+      // 1. Run Real-Time MediaPipe HandLandmarker on live video frames
+      let detectedGesture = 'NONE';
+      if (
+        state.cameraActive &&
+        state.handLandmarker &&
+        videoEl.readyState >= 2 &&
+        videoEl.currentTime !== state.lastVideoTime
+      ) {
+        state.lastVideoTime = videoEl.currentTime;
+        const result = state.handLandmarker.detectForVideo(videoEl, performance.now());
+        const hands = result.landmarks || [];
+        state.latestLandmarks = hands;
+        state.handsCount = hands.length;
+        state.handDetected = hands.length > 0;
+        handsDisplay.textContent = `${hands.length} Detected`;
+
+        if (hands.length > 0) {
+          detectedGesture = classifyHands(hands);
+          const box = computeHandSpatialBox(hands[0]);
+          screenNormToWorld(box.cx, box.cy, state.targetAnchor);
+          state.targetBoxSize.set(box.boxW, box.boxH, box.boxD);
+          state.targetTilt.set(box.tiltX, box.tiltY, box.tiltZ);
+        }
+      } else if (state.cameraActive && state.latestLandmarks.length > 0) {
+        detectedGesture = state.rawGesture;
+      }
+
+      // 2. Update 0.4s Debounced Gesture State Machine
+      const holdProgress = state.cameraActive
+        ? updateGestureStateMachine(detectedGesture, dt)
+        : (state.triggerFlashTimer > 0 ? (state.triggerFlashTimer = Math.max(0, state.triggerFlashTimer - dt), 0) : 0);
+
+      // Update triggered card flash state in sandbox mode
+      if (state.sandboxMode) {
+        gestureCards.forEach(({ el }, key) => {
+          el.classList.toggle('triggered', state.lastTriggeredCard === key && state.triggerFlashTimer > 0);
+        });
+      }
+
+      // 3. Smoothly Interpolate (Damp/Lerp) Anchor, Bounding Box, and Orientation Tilt
+      const posLambda = 12;
+      state.currentAnchor.x = THREE.MathUtils.damp(state.currentAnchor.x, state.targetAnchor.x, posLambda, dt);
+      state.currentAnchor.y = THREE.MathUtils.damp(state.currentAnchor.y, state.targetAnchor.y, posLambda, dt);
+      state.currentAnchor.z = THREE.MathUtils.damp(state.currentAnchor.z, state.targetAnchor.z, posLambda, dt);
+
+      state.currentBoxSize.x = THREE.MathUtils.damp(state.currentBoxSize.x, state.targetBoxSize.x, 10, dt);
+      state.currentBoxSize.y = THREE.MathUtils.damp(state.currentBoxSize.y, state.targetBoxSize.y, 10, dt);
+      state.currentBoxSize.z = THREE.MathUtils.damp(state.currentBoxSize.z, state.targetBoxSize.z, 10, dt);
+
+      state.currentTilt.x = THREE.MathUtils.damp(state.currentTilt.x, state.targetTilt.x, 8, dt);
+      state.currentTilt.y = THREE.MathUtils.damp(state.currentTilt.y, state.targetTilt.y, 8, dt);
+      state.currentTilt.z = THREE.MathUtils.damp(state.currentTilt.z, state.targetTilt.z, 8, dt);
+
+      // 4. Update 3D Glowing AR Wireframe Bounding Box
+      const shouldShowBox = state.showGuides && (state.handDetected || state.sandboxMode);
+      arBox.visible = shouldShowBox;
+      if (shouldShowBox) {
+        arBox.position.copy(state.currentAnchor);
+        arBox.scale.copy(state.currentBoxSize);
+        arBox.rotation.set(
+          state.currentTilt.x * 0.45,
+          state.currentTilt.y * 0.45 + Math.sin(elapsed * 0.8) * 0.04,
+          state.currentTilt.z * 0.55
+        );
+
+        // Shift wireframe tint gently from cyan toward gold while charging a gesture hold
+        const { wireMat, bracketMat, floorRing } = arBox.userData;
+        _tmpColor.copy(_cyanColor).lerp(_goldColor, holdProgress);
+        wireMat.color.copy(_tmpColor);
+        wireMat.opacity = 0.42 + holdProgress * 0.45;
+        bracketMat.emissiveIntensity = 0.72 + holdProgress * 1.4;
+        floorRing.rotation.z = elapsed * 0.85;
+      }
+
+      // Smoothly damp manual on-screen scale, rotation & bloom strength sliders
+      state.manualCurrentScale = THREE.MathUtils.damp(state.manualCurrentScale, state.manualTargetScale, 12, dt);
+      state.manualCurrentRot.x = THREE.MathUtils.damp(state.manualCurrentRot.x, state.manualTargetRot.x, 12, dt);
+      state.manualCurrentRot.y = THREE.MathUtils.damp(state.manualCurrentRot.y, state.manualTargetRot.y, 12, dt);
+      state.manualCurrentRot.z = THREE.MathUtils.damp(state.manualCurrentRot.z, state.manualTargetRot.z, 12, dt);
+      state.bloomCurrentStrength = THREE.MathUtils.damp(state.bloomCurrentStrength, state.bloomTargetStrength, 10, dt);
+      bloomPass.strength = state.bloomCurrentStrength;
+
+      // 5. Update Active Summoned 3D Model
+      if (state.activeModel) {
+        const model = state.activeModel;
+        model.age += dt;
+
+        // Smooth scale-in, bounding-box fit, and manual scale multiplier
+        const boxFit = THREE.MathUtils.clamp(Math.min(state.currentBoxSize.x, state.currentBoxSize.y) * 0.52, 0.72, 1.35);
+        const spawnPop = THREE.MathUtils.clamp(model.age / 0.45, 0, 1);
+        const easedPop = 1 - Math.pow(1 - spawnPop, 3);
+        const desiredScale = boxFit * easedPop * state.manualCurrentScale;
+
+        const curScale = THREE.MathUtils.damp(summonRig.scale.x, desiredScale, 10, dt);
+        summonRig.scale.setScalar(Math.max(0.005, curScale));
+
+        // Track hand bounding box center with silky float offset
+        const hoverY = Math.sin(elapsed * 2.1) * 0.055;
+        summonRig.position.set(
+          state.currentAnchor.x,
+          state.currentAnchor.y + hoverY,
+          state.currentAnchor.z
+        );
+
+        // Compose live hand-tracking tilt + fine manual Pitch/Yaw/Roll slider offsets on parent rig
+        summonRig.rotation.set(
+          state.currentTilt.x * 0.52 + state.manualCurrentRot.x,
+          state.currentTilt.y * 0.42 + state.manualCurrentRot.y,
+          state.currentTilt.z * 0.62 + state.manualCurrentRot.z
+        );
+
+        // Run custom procedural animation cleanly in local model space
+        model.update(elapsed, model.age);
+
+        // Keep accent light & shadow plane anchored to summoned construct
+        accentPointLight.position.set(
+          state.currentAnchor.x,
+          state.currentAnchor.y + 0.45,
+          state.currentAnchor.z + 1.4
+        );
+        shadowCatcher.position.set(
+          state.currentAnchor.x,
+          state.currentAnchor.y - state.currentBoxSize.y * 0.48,
+          state.currentAnchor.z
+        );
+      }
+
+      // 6. Update Particle Bursts, Vortex Dissolve, Shockwaves & Ambient Aura
+      updateParticleSystems(dt, elapsed);
+
+      // 7. Render 2D Hand Skeleton Overlay & 3D WebGL Scene (HDR UnrealBloomPass)
+      draw2DOverlay(state.latestLandmarks, holdProgress);
+      if (!state.bloomEnabled || state.bloomCurrentStrength <= 0.005) {
+        renderer.render(scene, camera);
+      } else {
+        composer.render();
+      }
+
+      if (isSoftwareGl) {
+        afterDraw(animate);
+      } else {
+        rafId = requestAnimationFrame(animate);
+      }
+    }
+
+    // Boot sequence
+    updateFistToggleHUD();
+    animate();
+    startWebcamAndAR();
+  </script>
+</body>
+</html>
